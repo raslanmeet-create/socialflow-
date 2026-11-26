@@ -5567,17 +5567,24 @@ function renderBoosterAccounts(accounts) {
             statusBadgeHtml = '<span class="session-badge yellow" title="يتطلب تأكيد أمان أو كود تحقق">🟡 قفل مؤقت</span>';
         }
 
+        const isFemale = acc.gender === 'female';
         const card = document.createElement('div');
         card.className = 'booster-account-card';
         card.innerHTML = `
             <div class="booster-acc-main">
-                <div class="booster-acc-avatar">👤</div>
+                <div class="booster-acc-avatar">${isFemale ? '👩' : '👤'}</div>
                 <div class="booster-acc-details">
                     <div style="display: flex; align-items: center; gap: 8px;">
                         <h4>${escapeHtml(acc.name)}</h4>
                         ${statusBadgeHtml}
                     </div>
-                    <p>UID: ${acc.uid || 'غير محدد'}</p>
+                    <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+                        <p style="margin: 0;">UID: ${acc.uid || 'غير محدد'}</p>
+                        <select class="gender-select-sm" title="تحديد جنس الحساب للتعليقات الذكية ومطابقة المؤنث والمذكر" onchange="updateBoosterAccountGender('${acc.id}', this.value)" style="padding: 2px 6px; border-radius: 6px; font-size: 11px; background: rgba(255,255,255,0.08); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.15); cursor: pointer;">
+                            <option value="male" ${!isFemale ? 'selected' : ''}>👨 ذكر</option>
+                            <option value="female" ${isFemale ? 'selected' : ''}>👩 أنثى</option>
+                        </select>
+                    </div>
                 </div>
             </div>
             <div class="booster-acc-actions">
@@ -5720,6 +5727,26 @@ async function deleteBoosterAccount(accountId, accountName) {
         }
     } catch (e) {
         showAlert('تعذر حذف الحساب', 'error');
+    }
+}
+
+// تحديث جنس الحساب (ذكر / أنثى) لمطابقة أسلوب التعليق والردود
+async function updateBoosterAccountGender(accountId, gender) {
+    try {
+        const res = await fetch('/api/booster/update-gender', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountId, gender })
+        });
+        const data = await res.json();
+        if (data.success) {
+            showAlert(`تم تحديث جنس الحساب إلى: ${gender === 'female' ? '👩 أنثى' : '👨 ذكر'}`, 'success');
+            loadBoosterUI();
+        } else {
+            showAlert(data.message || 'تعذر تحديث جنس الحساب', 'error');
+        }
+    } catch (e) {
+        showAlert('خطأ في الاتصال بالخادم لتحديث الجنس', 'error');
     }
 }
 
@@ -5956,6 +5983,7 @@ if (btnStopBooster) {
 window.openBoosterAccountBrowser = openBoosterAccountBrowser;
 window.toggleBoosterAccount = toggleBoosterAccount;
 window.deleteBoosterAccount = deleteBoosterAccount;
+window.updateBoosterAccountGender = updateBoosterAccountGender;
 window.loadBoosterUI = loadBoosterUI;
 
 // =========================================================================

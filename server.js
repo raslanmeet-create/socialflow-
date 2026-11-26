@@ -2186,6 +2186,96 @@ app.get('/api/telegram/config', async (req, res) => {
     }
 });
 
+// 2.2 استقبال أوامر وأزرار التيليجرام التفاعلية وتشغيل السيرفر السحابي فورياً (Telegram Webhook)
+app.post('/api/telegram/webhook', async (req, res) => {
+    try {
+        const body = req.body || {};
+        const message = body.message;
+        const callbackQuery = body.callback_query;
+
+        const chatId = message?.chat?.id || callbackQuery?.message?.chat?.id;
+        const userText = (message?.text || '').trim();
+        const callbackData = callbackQuery?.data;
+
+        // رد سريع لتيليجرام
+        res.status(200).json({ ok: true });
+
+        const botToken = '8946209406:AAFBRxNoA-bqkymvDddkOik2I6QUjMvRaa8';
+        const sendTg = async (text, replyMarkup = null) => {
+            if (!chatId) return;
+            await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    chat_id: chatId,
+                    text,
+                    parse_mode: 'HTML',
+                    ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+                })
+            }).catch(e => console.error('TG Webhook send error:', e.message));
+        };
+
+        const triggerCloudWorker = async (actionType = 'auto') => {
+            const ghPat = process.env.GH_PAT || (process.env.GITHUB_PAT || '');
+            if (!ghPat) {
+                console.error('GH_PAT is missing in environment variables.');
+                return false;
+            }
+            const ghRes = await fetch(`https://api.github.com/repos/RaslanFares/socialflow-cloud-worker/actions/workflows/432064235/dispatches`, {
+                method: 'POST',
+                headers: {
+                    'User-Agent': 'SocialFlow-Cloud',
+                    'Authorization': `token ${ghPat}`,
+                    'Accept': 'application/vnd.github.v3+json',
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    ref: 'main',
+                    inputs: { action_type: actionType }
+                })
+            });
+            return ghRes.status === 204;
+        };
+
+        if (callbackData === 'share_now' || userText === '/share' || userText === 'نشر') {
+            await sendTg('⏳ <b>جاري إطلاق السيرفر السحابي (GitHub Actions)...</b>\nسيتم النشر في المجموعات وموافقتك بالتقارير فوراً!');
+            await triggerCloudWorker('share');
+        } else if (callbackData === 'boost_now' || userText === '/boost' || userText === 'تفاعل') {
+            await sendTg('⏳ <b>جاري تشغيل تفاعل الحسابات المعززة عبر Groq AI...</b>');
+            await triggerCloudWorker('boost');
+        } else if (callbackData === 'check_status' || userText === '/status' || userText === 'الحالة') {
+            let rotCycle = 1, usedCount = 0;
+            if (supabaseAdmin) {
+                try {
+                    const { data } = await supabaseAdmin.storage.from('bot_sessions').download('group_rotation_state.json');
+                    if (data) {
+                        const json = JSON.parse(await data.text());
+                        rotCycle = json.cycle || 1;
+                        usedCount = (json.cycle_used_groups || []).length;
+                    }
+                } catch(e) {}
+            }
+            await sendTg(`📊 <b>حالة الدورة السحابية الحالية:</b>\n` +
+                `🔄 <b>رقم الدورة:</b> (${rotCycle})\n` +
+                `🎯 <b>المجموعات المكتملة:</b> (${usedCount})\n` +
+                `☁️ <b>حالة السيرفر:</b> متصل ويعمل 24/7 بسحاب GitHub و Supabase.`);
+        } else if (userText === '/start' || userText === '/help' || userText.includes('مرحبا')) {
+            const keyboard = {
+                inline_keyboard: [
+                    [{ text: '📢 نشر البوست المجدول الآن', callback_data: 'share_now' }],
+                    [{ text: '🔥 تعزيز المنشور الأخير بالحسابات', callback_data: 'boost_now' }],
+                    [{ text: '📊 فحص حالة دورة المجموعات', callback_data: 'check_status' }]
+                ]
+            };
+            await sendTg('👋 <b>أهلاً بك في غرفة تحكم SocialFlow السحابية!</b>\n' +
+                'النظام يعمل الآن في السحاب 24/7 بدون الحاجة لفتح اللابتوب.\n\n' +
+                'اختر أحد الأوامر السريعة أدناه للتحكم اللحظي:', keyboard);
+        }
+    } catch (err) {
+        console.error('Error in /api/telegram/webhook:', err);
+    }
+});
+
 // 2.5 مزامنة إعدادات العميل التلقائية إلى جهازه عبر البريد الإلكتروني (Cloud Sync)
 app.get('/api/client/sync-config', async (req, res) => {
     try {
