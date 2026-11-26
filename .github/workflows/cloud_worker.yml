@@ -1,0 +1,51 @@
+name: SocialFlow 24/7 Cloud Worker
+
+on:
+  schedule:
+    # يعمل تلقائياً كل ساعتين لمراجعة البوستات المجدولة ونشرها بدون تدخل
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      action_type:
+        description: 'Operation Type'
+        required: false
+        default: 'auto'
+      target_url:
+        description: 'Target Post URL'
+        required: false
+        default: ''
+  repository_dispatch:
+    types: [share_now, boost_now, run_batch, check_status]
+
+jobs:
+  run-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: |
+          npm install --production
+
+      - name: Verify Chrome / Chromium
+        run: |
+          which google-chrome || which chromium-browser || google-chrome --version
+
+      - name: Run Cloud Worker
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          ACTION_TYPE: ${{ github.event.inputs.action_type || github.event.action || 'auto' }}
+          TARGET_POST_URL: ${{ github.event.inputs.target_url || github.event.client_payload.target_url || '' }}
+        run: node cloud_runner.js

@@ -16,6 +16,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 require('dotenv').config();
+const { detectGender } = require('./gender_detector');
 
 const ACCOUNTS_FILE = path.join(__dirname, 'fb_booster_accounts.json');
 const COMMENTS_FILE = path.join(__dirname, 'booster_comments.txt');
@@ -62,17 +63,18 @@ function randomBetween(min, max) {
 
 // استخراج مفتاح Groq API
 function getGroqApiKey() {
-    if (process.env.GROQ_API_KEY) return process.env.GROQ_API_KEY;
+    if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim()) return process.env.GROQ_API_KEY.trim();
     try {
         const autoCfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'auto_reply_config.json'), 'utf8'));
         const pId = Object.keys(autoCfg.pages || {})[0];
-        if (pId && autoCfg.pages[pId]?.groqApiKey) return autoCfg.pages[pId].groqApiKey;
+        if (pId && autoCfg.pages[pId]?.groqApiKey) return autoCfg.pages[pId].groqApiKey.trim();
+        if (autoCfg.global?.groqApiKey) return autoCfg.global.groqApiKey.trim();
     } catch (e) {}
     try {
         const clientCfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'client_config.json'), 'utf8'));
-        if (clientCfg.groq_api_key) return clientCfg.groq_api_key;
+        if (clientCfg.groq_api_key) return clientCfg.groq_api_key.trim();
     } catch (e) {}
-    return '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';
+    return '';
 }
 
 // قراءة إعدادات المعزز
@@ -163,35 +165,26 @@ function saveComments(commentsList) {
     fs.writeFileSync(COMMENTS_FILE, text, 'utf8');
 }
 
-// توليد تعليق ذكي وطبيعي عشوائياً عبر Groq AI بدون أي إيموجي نهائياً
-async function generateGroqComment(postContent = '', toneIndex = 0) {
+let groqAuthFailureWarned = false;
+
+// استدعاء موحد لنموذج openai/gpt-oss-120b عبر Groq مع معالجة أخطاء المصادقة وحدود التوكنز للتفكير
+async function callGroqChat({ messages, temperature = 0.85, max_tokens = 650, response_format = null }) {
     const apiKey = getGroqApiKey();
-    if (!apiKey) return null;
+    if (!apiKey) {
+        addLog('⚠️ لا يوجد مفتاح Groq API مضبوط — سيتم استخدام البديل المحلي.', 'warning');
+        return { ok: false, error: 'missing_api_key' };
+    }
 
-    const tones = [
-        'إشادة قوية بالخدمة وتشجيع ودعاء بالبركة والنجاح للشباب وفريق العمل',
-        'سؤال ذكي وعفوي عن تفاصيل الباقات أو الأسعار بلهجة عامية مصرية سريعة زي "بكام يا شباب؟"',
-        'تأكيد عن تجربة سابقة ممتازة والثناء على سرعة استجابة فريق العمل واحترافيتهم',
-        'تشجيع وإعجاب بالشغل بلهجة مصرية زي "عاش يا رجالة" و"شغل عالي تسلم ايديكم"',
-        'دعوة حلوة وبركة للشباب وفريق العمل وتقدير لمجهودهم'
-    ];
-    const chosenTone = tones[toneIndex % tones.length];
+    const body = {
+        model: 'openai/gpt-oss-120b',
+        messages,
+        temperature,
+        max_tokens,
+        reasoning_effort: 'low'
+    };
+    if (response_format) body.response_format = response_format;
 
-    const systemPrompt = `أنت مستخدم مصري حقيقي وعادي جداً بتعلق من الموبايل على فيسبوك.
-المهمة: اكتب تعليقاً عفوياً وواقعياً ومختصراً جداً (سطر واحد فقط) على منشور فيسبوك.
-الأسلوب المطلوب لهذا الحساب: (${chosenTone}).
-الشروط الصارمة جداً:
-1. اللهجة: مصرية عامية 100% طبيعية زي ما المصريين بيكتبوا لبعض على الفيس (ممنوع منعاً باتاً أي كلمة لغة عربية فصحى مثل: متقن، باهر، أرجو، نرجو، إلى الأمام، حيال، تبارك، تفاصيلكم، مزيداً، دوام).
-2. إذا ذكرت الجهة، اذكر دائماً "فريق العمل" أو "الشباب" أو "يا رجالة" أو "يا هندسة"، وممنوع تماماً كتابة اسم "Raslans" أو أي أسماء شركات رسمية.
-3. ممنوع منعاً باتاً استخدام أي إيموجي أو رموز تعبيرية نهائياً (حروف وكلمات فقط).
-4. لا تضع أي علامات تنصيص، واكتب جملة واحدة فقط كأنك داخل تعلق بسرعة وتمشي.`;
-
-    const modelsToTry = [
-        { model: 'openai/gpt-oss-120b', max_tokens: 300 },
-        { model: 'qwen/qwen3.8-27b', max_tokens: 200 }
-    ];
-
-    for (const conf of modelsToTry) {
+    for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
                 method: 'POST',
@@ -199,119 +192,398 @@ async function generateGroqComment(postContent = '', toneIndex = 0) {
                     'Authorization': `Bearer ${apiKey}`,
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({
-                    model: conf.model,
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        { role: 'user', content: postContent ? `كابشن المنشور:\n${postContent.substring(0, 350)}` : 'منشور عن خدمات التسويق وتوثيق الحسابات الإعلانية' }
-                    ],
-                    temperature: 0.95,
-                    max_tokens: conf.max_tokens
-                })
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(25000)
             });
-
-            const data = await res.json();
-            let comment = data.choices?.[0]?.message?.content?.trim();
-            if (comment && comment.length > 2) {
-                comment = comment.replace(/^["'«»]+|["'«»]+$/g, '').trim();
-                comment = removeEmojis(comment);
-                if (!comment.includes('AI') && !comment.includes('sorry')) {
-                    return comment;
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) {
+                const code = data.error?.code || res.status;
+                const msg = data.error?.message || `HTTP ${res.status}`;
+                if ((res.status === 429 || code === 'rate_limit_exceeded') && attempt === 0) {
+                    const secMatch = msg.match(/try again in ([\d.]+)s/i);
+                    const waitMs = Math.min(10000, Math.max(2500, Math.ceil((secMatch ? Number(secMatch[1]) : 5) * 1000) + 500));
+                    console.warn(`[Groq 429 Rate Limit] انتظار ${(waitMs / 1000).toFixed(1)} ثانية لإعادة المحاولة...`);
+                    await sleep(waitMs);
+                    continue;
                 }
+                console.warn(`[Groq openai/gpt-oss-120b Error ${code}]: ${msg}`);
+                if (res.status === 401 || code === 'invalid_api_key') {
+                    addLog(`❌ مفتاح Groq API منتهي أو غير صالح (${code}) — يرجى تحديث GROQ_API_KEY لتفعيل تحليل الكابشن بالذكاء الاصطناعي.`, 'warning');
+                    if (!groqAuthFailureWarned) {
+                        groqAuthFailureWarned = true;
+                        notifyTelegram('⚠️ <b>تنبيه Groq API:</b> مفتاح Groq الحالي غير صالح (401 invalid_api_key). يرجى تحديث <code>GROQ_API_KEY</code> ليتمكن البوت من تحليل الكابشن عبر <code>openai/gpt-oss-120b</code>.').catch(() => {});
+                    }
+                }
+                return { ok: false, error: code, message: msg };
+            }
+            const content = data.choices?.[0]?.message?.content?.trim() || '';
+            return { ok: Boolean(content), content };
+        } catch (e) {
+            if (attempt === 0) {
+                await sleep(1500);
+                continue;
+            }
+            console.warn('[Groq openai/gpt-oss-120b Request Error]:', e.message);
+            return { ok: false, error: 'network_error', message: e.message };
+        }
+    }
+    return { ok: false, error: 'retry_exhausted' };
+}
+
+// تحليل موضوع المنشور والنقاط الأساسية من الكابشن باستخدام openai/gpt-oss-120b
+async function analyzePostTopicWithGroq(postContent = '') {
+    const cleanCaption = String(postContent || '').trim();
+    if (cleanCaption.length < 15) return null;
+
+    const systemPrompt = `أنت محلل محتوى تسويقي خبير.
+اقرأ كابشن منشور فيسبوك التالي بدقة واستخرج موضوعه الأساسي ونقاطه الفعلية المذكورة في النص فقط (بدون أي تخمين خارج الكابشن).
+أخرج النتيجة بصيغة JSON فقط بهذا الشكل:
+{
+  "topic": "الموضوع الأساسي للمنشور باختصار واضح",
+  "serviceOrProduct": "اسم الخدمة أو المنتج المحدد في الكابشن",
+  "keyPoints": ["نقطة فعلية 1 من الكابشن", "نقطة فعلية 2 من الكابشن", "نقطة فعلية 3"],
+  "customerPainOrGoal": "المشكلة أو الهدف الذي يخاطبه المنشور"
+}`;
+
+    const res = await callGroqChat({
+        messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: `كابشن المنشور:\n${cleanCaption.substring(0, 1800)}` }
+        ],
+        temperature: 0.3,
+        max_tokens: 500,
+        response_format: { type: 'json_object' }
+    });
+
+    if (res.ok && res.content) {
+        try {
+            const parsed = JSON.parse(res.content);
+            if (parsed && parsed.topic) {
+                addLog(`🧠 [تحليل الكابشن - gpt-oss-120b]: الموضوع="${parsed.topic}" | الخدمة="${parsed.serviceOrProduct || '-'}"`);
+                return parsed;
             }
         } catch (e) {
-            console.warn(`[Groq AI ${conf.model}] error:`, e.message);
+            console.warn('[Groq Topic JSON Parse Error]:', e.message);
         }
     }
     return null;
 }
 
-// أزواج محادثات تفاعلية ذكية معدة مسبقاً باللهجة المصرية كبديل فوري في حال انقطاع الذكاء الاصطناعي
+// البحث عن كابشن المنشور تلقائياً من scheduled_posts.json أو استخراجه من صفحة المنشور عند عدم تمريره
+async function resolveCaptionForPost(postUrl, providedContent = '', sampleAccount = null, isHeadless = true) {
+    const trimmed = String(providedContent || '').trim();
+    if (trimmed.length >= 15) return trimmed;
+
+    // 1. البحث في scheduled_posts.json عبر معرف المنشور في الرابط
+    try {
+        const postsPath = path.join(__dirname, 'scheduled_posts.json');
+        if (fs.existsSync(postsPath)) {
+            const posts = JSON.parse(fs.readFileSync(postsPath, 'utf8'));
+            const idMatch = String(postUrl || '').match(/(\d{10,})/g);
+            const postIds = idMatch || [];
+            const found = posts.find(p => {
+                if (!p || !p.content) return false;
+                if (p.postUrl && cleanPostUrl(p.postUrl) === cleanPostUrl(postUrl)) return true;
+                const fbId = String(p.publishResults?.facebook?.post_id || p.publishResults?.facebook?.id || '');
+                return postIds.some(id => (p.postUrl && p.postUrl.includes(id)) || fbId.includes(id));
+            });
+            if (found && found.content && found.content.trim().length >= 15) {
+                addLog(`📄 تم جلب كابشن المنشور تلقائياً من سجل الجدولة (${found.content.trim().slice(0, 45)}...).`);
+                return found.content.trim();
+            }
+        }
+    } catch (e) {}
+
+    // 2. قراءة كابشن المنشور مباشرة من صفحة فيسبوك إذا لم يكن مسجلاً محلياً
+    if (sampleAccount && sampleAccount.profileFolder) {
+        let browser;
+        try {
+            const puppeteer = await getPuppeteer();
+            browser = await puppeteer.launch({
+                executablePath: CHROME_PATH,
+                userDataDir: sampleAccount.profileFolder,
+                headless: isHeadless ? 'new' : false,
+                args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-notifications', '--window-size=1280,800']
+            });
+            const pages = await browser.pages();
+            const page = pages[0] || await browser.newPage();
+            await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36');
+            await page.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
+            await sleep(3000);
+            const scraped = await page.evaluate(() => {
+                const msgEl = document.querySelector('div[data-ad-preview="message"], div[data-ad-comet-preview="message"]');
+                if (msgEl && msgEl.innerText && msgEl.innerText.trim().length >= 15) {
+                    return msgEl.innerText.trim();
+                }
+                const metaDesc = document.querySelector('meta[name="description"], meta[property="og:description"]');
+                if (metaDesc && metaDesc.content && metaDesc.content.trim().length >= 15) {
+                    return metaDesc.content.trim();
+                }
+                const main = document.querySelector('div[role="main"], div[role="article"]');
+                return main ? (main.innerText || '').trim().slice(0, 1200) : '';
+            });
+            await browser.close();
+            if (scraped && scraped.length >= 15) {
+                addLog(`🌐 تم استخراج كابشن المنشور مباشرة من فيسبوك (${scraped.slice(0, 45)}...).`);
+                return scraped;
+            }
+        } catch (e) {
+            if (browser) try { await browser.close(); } catch (_) {}
+        }
+    }
+
+    return '';
+}
+
+// كشف موضوع المنشور محلياً كبديل طوارئ فقط عند تعذر الاتصال بـ Groq
+function detectTopicFallbackBucket(postContent = '') {
+    const t = String(postContent || '').toLowerCase();
+    if (t.includes('خرائط جوجل') || t.includes('google maps') || t.includes('google business')) {
+        return {
+            maleComments: ['موضوع الظهور على خرائط جوجل ده مهم جداً لأي محل أو شركة دلوقتي', 'فعلاً ناس كتير بتدور على جوجل مابس قبل ما تروح أي مكان، تظبيط الملف بيفرق جداً'],
+            femaleComments: ['فعلاً الظهور على خرائط جوجل وتقييمات العملاء بقوا أهم حاجة لأي نشاط دلوقتي', 'أنا كنت بدور على حد يظبطلي بيانات النشاط على خرائط جوجل واللوكيشن بشكل صح'],
+            pairs: [{ question: 'لو النشاط متسجل على خرائط جوجل بس مش ظاهر في البحث القريب، بتقدروا تحسنوه؟', review: 'أيوة عن تجربة فريق العمل ظبطولي الحساب على خرائط جوجل والظهور فرق جداً في المكالمات' }]
+        };
+    }
+    if (t.includes('مطعم') || t.includes('كافيه') || t.includes('منيو') || t.includes('مطبخ') || t.includes('pos')) {
+        return {
+            maleComments: ['سيستم إدارة المطاعم ومتابعة المطبخ بيوفر وقت ومجهود كبير فعلاً بدل الورق', 'ربط الكاشير مع المطبخ وتقارير المبيعات بيظبط شغل أي مطعم أو كافيه'],
+            femaleComments: ['تنظيم الطلبات والمنيو في سيستم واحد للمطعم بيمنع لخبطة كتير في الشغل', 'فكرة متابعة المطبخ وتحليل أكتر الأطباق طلبًا ممتازة جداً لأصحاب الكافيهات والمطاعم'],
+            pairs: [{ question: 'هو سيستم المطاعم ده بيشتغل أونلاين لمتابعة المبيعات والمنيو من الموبايل؟', review: 'أيوه يا غالي شغال ومرتب جداً في متابعة الطلبات والمطبخ والتقارير، فريق العمل شرحوه ليا بالتفصيل' }]
+        };
+    }
+    if (t.includes('توثيق') || t.includes('meta verification') || t.includes('ميتا')) {
+        return {
+            maleComments: ['توثيق حساب ميتا وتجهيز المستندات صح بيحمي الحسابات الإعلانية من مشاكل كتير', 'خطوة مراجعة الأوراق قبل التقديم على التوثيق بتوفر وقت ومجهود كبير'],
+            femaleComments: ['فعلاً موضوع تجهيز المستندات واستيفاء شروط التوثيق مهم جداً قبل التقديم', 'كتير بيقدموا على التوثيق ويترفض بسبب تفاصيل بسيطة في البيانات، التنظيم بيفرق جداً'],
+            pairs: [{ question: 'تجهيز ومراجعة المستندات لتوثيق حساب ميتا بياخد وقت قد إيه؟', review: 'الشباب راجعولي الأوراق ورتبوا الخطوات معايا بسرعة ومرتبين جداً في المتابعة' }]
+        };
+    }
+    if (t.includes('موقع') || t.includes('متجر') || t.includes('website') || t.includes('تطوير المواقع')) {
+        return {
+            maleComments: ['فعلاً الموقع الإلكتروني المرتب بيفرق جداً في ثقة العميل بدل الاعتماد على الصفحة بس', 'الموقع السريع هو واجهة الشغل الحقيقية وأول حاجة بتطمن العميل'],
+            femaleComments: ['كلام مظبوط جداً، وجود موقع واضح للنشاط بيسهل على العميل يطلب ويثق في المكان', 'تصميم الموقع بشكل مرتب وسريع فعلاً بيجيب عملاء جادين أكتر'],
+            pairs: [{ question: 'لو عايز أعمل موقع متجاوب مع الموبايل لعرض خدماتي، التنفيذ بياخد قد إيه؟', review: 'فريق العمل عملولي الموقع سريع ومرتب جداً وبيظهر كويس على الموبايل، تعاملهم محترم' }]
+        };
+    }
+    if (t.includes('تطبيق') || t.includes('موبايل') || t.includes('app')) {
+        return {
+            maleComments: ['تطبيق الموبايل للنشاط بيخلي العميل يطلب بسهولة ويفضل فاكر المكان دايماً', 'فعلاً تجربة المستخدم السهلة في تطبيقات الموبايل بتزود المبيعات بشكل واضح'],
+            femaleComments: ['وجود أبلكيشن سهل للعملاء خطوة مهمة جداً لأي مشروع بيكبر', 'العميل فعلاً بيحب الطلب من الموبايل لما يكون التطبيق سريع وبسيط'],
+            pairs: [{ question: 'هو تصميم تطبيق الموبايل متاح لأندرويد وآيفون مع لوحة تحكم؟', review: 'أيوة عن تجربة فريق العمل سلموني الشغل منظم جداً مع لوحة متابعة سهلة' }]
+        };
+    }
+    if (t.includes('تعليق') || t.includes('بوت') || t.includes('رد تلقائي')) {
+        return {
+            maleComments: ['الرد السريع على تعليقات العملاء قبل ما يروحوا لمنافس تاني مهم جداً فعلاً', 'بوت إدارة التعليقات والرد التلقائي بيحل مشكلة ضياع الرسائل وقت الضغط'],
+            femaleComments: ['فعلاً العميل لو كتب تعليق ومحدش رد عليه بسرعة بيدور عند غيرنا فوراً', 'فكرة الإعجاب والرد المخصص على التعليقات بتخلي الصفحة نشيطة طول الوقت'],
+            pairs: [{ question: 'هل بوت التعليقات بيرد حسب كلام العميل ولا رد واحد ثابت لكل الناس؟', review: 'لا بيرد ردود ذكية حسب سؤال العميل ومتابعة سريعة جداً، فرق معايا في الردود' }]
+        };
+    }
+    if (t.includes('meta ads') || t.includes('حملة إعلانية') || t.includes('إعلانات')) {
+        return {
+            maleComments: ['الاستهداف الصح وإعادة الاستهداف في إعلانات ميتا هما اللي بيفرقوا في تكلفة العميل', 'فعلاً مش أي إعلان بيجيب عميل، بناء الجمهور المخصص وتجربة التصميمات مهمين جداً'],
+            femaleComments: ['كلام صح جداً، استهداف الجمهور المناسب هو اللي بيخلي الميزانية تجيب نتيجة حقيقية', 'اختبار أكتر من فكرة إعلان وإعادة الاستهداف بيفرقوا جداً في المبيعات'],
+            pairs: [{ question: 'إعادة الاستهداف وبناء الجماهير المشابهة بيشتغلوا على أي ميزانية ولا ليهم حد أدنى؟', review: 'الشباب بيظبطوا الاستراتيجية على حسب ميزانيتك ونشاطك وبيتابعوا النتائج أول بأول' }]
+        };
+    }
+    if (t.includes('متابعين') || t.includes('زيادة المتابعين')) {
+        return {
+            maleComments: ['اختيار الجمهور المصري أو العربي المناسب للنشاط بيفرق كتير في شكل الحساب وثقة الناس', 'فعلاً توسيع قاعدة المتابعين على المنصات الأساسية بيدي مصداقية أكبر للصفحة'],
+            femaleComments: ['مهم جداً إن الجمهور يكون مناسب للمجال والبلد المستهدفة مش أي أرقام وخلاص', 'تنوع المنصات واختيار الجمهور الصح بيساعد النشاط ينتشر أسرع'],
+            pairs: [{ question: 'هل متاح استهداف جمهور مصري بالكامل لحساب النشاط التجاري؟', review: 'أيوة متاح وبيتم تحديد المنصة والجمهور حسب نشاطك، فريق العمل واضحين جداً في التفاصيل' }]
+        };
+    }
+    return null;
+}
+
+// توليد تعليق ذكي مرتبط مباشرة بموضوع المنشور عبر Groq (openai/gpt-oss-120b) مع مراعاة جنس الحساب
+async function generateGroqComment(postContent = '', toneIndex = 0, gender = 'male', topicAnalysis = null, avoidComments = []) {
+    const isFemale = gender === 'female';
+
+    const femaleTones = [
+        'تفاعل مباشر مع نقطة محددة مذكورة في كابشن المنشور بلهجة مصرية نسائية طبيعية',
+        'سؤال عملي وذكي يخص الخدمة أو التفاصيل المذكورة في الكابشن تحديداً بلهجة مصرية لطيفة',
+        'إبداء رأي إيجابي حول الفكرة أو المشكلة التي يتكلم عنها المنشور في الكابشن',
+        'تأكيد أهمية الخدمة أو الموضوع المذكور في الكابشن لأصحاب المشاريع والأنشطة بصيغة مؤنثة',
+        'استفسار سريع عن خطوة أو ميزة معينة وردت داخل كابشن المنشور'
+    ];
+
+    const maleTones = [
+        'تفاعل مباشر مع نقطة محددة مذكورة في كابشن المنشور بلهجة مصرية شبابية طبيعية',
+        'سؤال عملي وذكي يخص الخدمة أو التفاصيل المذكورة في الكابشن تحديداً بلهجة مصرية سريعة',
+        'إبداء رأي عملي حول الفكرة أو المشكلة التي يناقشها الكابشن',
+        'تأكيد أهمية الحل أو الميزة المذكورة في الكابشن للشغل والبيزنس',
+        'استفسار سريع عن تفاصيل تخص الموضوع المحدد في كابشن المنشور'
+    ];
+
+    const tones = isFemale ? femaleTones : maleTones;
+    const chosenTone = tones[toneIndex % tones.length];
+
+    const topicContext = topicAnalysis
+        ? `\nتحليل موضوع المنشور المستخرج من الكابشن:\n- الموضوع الأساسي: ${topicAnalysis.topic}\n- الخدمة/المنتج: ${topicAnalysis.serviceOrProduct || topicAnalysis.topic}\n- نقاط الكابشن: ${(topicAnalysis.keyPoints || []).join(' | ')}`
+        : '';
+
+    const avoidBlock = avoidComments && avoidComments.length > 0
+        ? `\nممنوع تكرار أو تقليد هذه التعليقات المكتوبة مسبقاً:\n- ${avoidComments.slice(-5).join('\n- ')}`
+        : '';
+
+    const systemPrompt = isFemale
+        ? `أنت فتاة أو سيدة مصرية حقيقية وعادية جداً بتعلقي من الموبايل على فيسبوك.
+المهمة: اقرئي كابشن المنشور وحللي موضوعه، ثم اكتبي تعليقاً عفوياً وواقعياً ومختصراً (سطر واحد فقط) مرتبطاً ارتباطاً مباشراً بموضوع المنشور المذكور في الكابشن!
+الأسلوب المطلوب لهذا الحساب: (${chosenTone}).${topicContext}${avoidBlock}
+الشروط الصارمة جداً والإلزامية:
+1. الارتباط بالموضوع: يجب أن يذكر التعليق أو يلمّح بوضوح إلى الخدمة أو المشكلة أو الفكرة المذكورة فعلياً في الكابشن. ممنوع منعاً باتاً كتابة تعليقات عامة تنفع لأي منشور مثل ("بالتوفيق يا رب" أو "شغل عالي" أو "تسلم إيديكم" فقط دون ذكر موضوع المنشور)!
+2. جنس المتحدث وصيغة الحديث: أنثى / مؤنث حصراً 100%! تحدثي بصيغة المؤنث بلهجة عامية مصرية طبيعية.
+3. ممنوع منعاً باتاً وقطعياً استخدام أي صيغة تذكير لنفسك (ممنوع: "كنت محتاج"، "جربت بنفسي وكنت بدور"، "يا رجالة"، "يا برنس"، "يا غالي").
+4. إذا ذكرتي الجهة، اذكري "فريق العمل" أو "الشباب" أو "الناس دي"، وممنوع تماماً كتابة اسم "Raslans" أو أي روابط أو أرقام.
+5. ممنوع منعاً باتاً استخدام أي إيموجي أو علامات تنصيص.`
+        : `أنت مستخدم مصري (شاب/رجل) حقيقي وعادي جداً بتعلق من الموبايل على فيسبوك.
+المهمة: اقرأ كابشن المنشور وحلل موضوعه، ثم اكتب تعليقاً عفوياً وواقعياً ومختصراً (سطر واحد فقط) مرتبطاً ارتباطاً مباشراً بموضوع المنشور المذكور في الكابشن!
+الأسلوب المطلوب لهذا الحساب: (${chosenTone}).${topicContext}${avoidBlock}
+الشروط الصارمة جداً والإلزامية:
+1. الارتباط بالموضوع: يجب أن يذكر التعليق أو يشير بوضوح إلى الخدمة أو المشكلة أو الفكرة المذكورة فعلياً في الكابشن. ممنوع منعاً باتاً كتابة تعليقات عامة تنفع لأي منشور مثل ("بالتوفيق يا رب" أو "شغل عالي" أو "عاش يا شباب" فقط دون ذكر موضوع المنشور)!
+2. اللهجة وصيغة الحديث: مصرية عامية طبيعية شبابية 100% (ممنوع الفصحى المتكلفة).
+3. إذا ذكرت الجهة، اذكر "فريق العمل" أو "الشباب"، وممنوع تماماً كتابة اسم "Raslans" أو أي روابط أو أرقام.
+4. ممنوع منعاً باتاً استخدام أي إيموجي أو علامات تنصيص.`;
+
+    const res = await callGroqChat({
+        messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: postContent ? `كابشن المنشور الكامل:\n${postContent.substring(0, 1500)}` : 'منشور عن خدمات التسويق الرقمي وتطوير الأعمال' }
+        ],
+        temperature: 0.9,
+        max_tokens: 550
+    });
+
+    if (res.ok && res.content) {
+        let comment = res.content.replace(/^["'«»]+|["'«»]+$/g, '').trim();
+        comment = removeEmojis(comment);
+        if (comment.length > 4 && !comment.includes('AI') && !comment.includes('sorry')) {
+            return comment;
+        }
+    }
+
+    // بدائل مرتبطة بموضوع المنشور في حال تعذر Groq
+    const bucket = detectTopicFallbackBucket(postContent);
+    if (bucket) {
+        const list = isFemale ? bucket.femaleComments : bucket.maleComments;
+        return list[toneIndex % list.length];
+    }
+
+    const femaleFallbacks = [
+        'فكرة المنشور واضحة ومهمة جداً لأي صاحب نشاط بيسعى يطور شغله',
+        'التفاصيل دي فعلاً بتفرق مع أي بيزنس عايز ينظم شغله ويوصل لعملاء أكتر'
+    ];
+    const maleFallbacks = [
+        'الكلام في البوست ده في الصميم ومهم جداً لأي صاحب مشروع عايز يكبر شغله',
+        'النقط اللي في المنشور دي فعلاً بتفرق جداً في نتائج أي نشاط تجاري'
+    ];
+    const list = isFemale ? femaleFallbacks : maleFallbacks;
+    return list[toneIndex % list.length];
+}
+
+// أزواج محادثات تفاعلية احتياطية عامة (تُستخدم فقط إذا لم يتطابق الكابشن مع فئة محددة وتعذر Groq)
 const DEFAULT_CONVERSATION_PAIRS = [
     {
-        question: 'ممكن تفاصيل أكتر عن باقات التسويق وإدارة الصفحات وطريقة الاشتراك؟',
-        review: 'أنا اتعاملت مع فريق العمل من شهرين وبجد مجهودهم ممتاز والنتائج فرقت معايا جداً في المبيعات'
+        question: 'ممكن تفاصيل أكتر عن الخدمة المذكورة في البوست وإزاي بتناسب طبيعة شغلي؟',
+        review: 'أنا اتعاملت مع فريق العمل في النقطة دي بالذات وبجد مجهودهم ممتاز والنتيجة فرقت معايا جداً'
     },
     {
-        question: 'هو العرض ده لسه شغال يا شباب؟ وبكام الباقة الشهرية لو سمحت؟',
-        review: 'عن تجربة يا غالي شغلهم محترم جداً وسريعين في الرد وهيفيدوك جداً، اتواصل معاهم'
-    },
-    {
-        question: 'خدمة توثيق الحسابات الإعلانية دي بتاخد وقت قد إيه وبتتطلب إيه؟',
-        review: 'الشباب وثقولي الحساب الإعلاني في وقت قياسي ومرتبين جداً، اتوكل على الله تعاملهم ممتاز'
-    },
-    {
-        question: 'لو سمحت في باقات مخصصة للشركات والأنشطة الصغيرة لسه بتبدأ؟',
-        review: 'الناس دي شاطرة أوي وعندهم باقات بتناسب كل الأحجام، عن تجربة هتستفاد منهم كتير'
-    },
-    {
-        question: 'بكام تفاصيل العرض ده يا رجالة وهل شامل الإعلانات الممولة؟',
-        review: 'أنا مجرب شغلهم في الإعلانات والتصاميم، بصراحة ناس أمينة وملتزمة بالمواعيد على الفرازة'
-    },
-    {
-        question: 'ممكن أعرف تفاصيل أكتر عن خطة العمل وهل في تقارير دورية؟',
-        review: 'بيبعتوا تقارير مفصلة بالأرقام ومتابعين أول بأول، فريق عمل مجتهد ومحترف'
+        question: 'لو عايز أبدأ في الموضوع ده لنشاطي التجاري، إيه الخطوات المطلوبة وبياخد وقت قد إيه؟',
+        review: 'عن تجربة يا غالي شغلهم مرتب جداً وبيتابعوا معاك خطوة بخطوة وهيفيدوك جداً'
     }
 ];
 
-// توليد حوار تفاعلي ثنائي (سؤال بيعي استفساري + رد بتجربة عميل إيجابية حقيقية)
-async function generateGroqConversationPair(postContent = '') {
-    const apiKey = getGroqApiKey();
-    if (!apiKey) {
-        return DEFAULT_CONVERSATION_PAIRS[Math.floor(Math.random() * DEFAULT_CONVERSATION_PAIRS.length)];
+// دالة تكييف المحادثة الاحتياطية وفق جنس الحسابين وموضوع الكابشن
+function getFallbackConversationPair(genderA = 'male', genderB = 'male', postContent = '') {
+    const bucket = detectTopicFallbackBucket(postContent);
+    const pool = bucket ? bucket.pairs : DEFAULT_CONVERSATION_PAIRS;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    let q = pick.question;
+    let r = pick.review;
+
+    if (genderA === 'female') {
+        q = q.replace(/يا رجالة/g, 'يا شباب')
+             .replace(/لو سمحت\b/g, 'لو سمحتوا')
+             .replace(/عايز أبدأ/g, 'عايزة أبدأ')
+             .replace(/كنت محتاج/g, 'كنت محتاجة');
+        r = r.replace(/يا غالي/g, 'يا أختي')
+             .replace(/هيفيدوك/g, 'هيفيدوكي')
+             .replace(/معاك/g, 'معاكي')
+             .replace(/اتواصل/g, 'اتواصلي')
+             .replace(/هتستفاد/g, 'هتستفادي')
+             .replace(/اتوكل/g, 'اتوكلي');
     }
+    if (genderB === 'female') {
+        r = r.replace(/أنا مجرب/g, 'أنا مجربة')
+             .replace(/مجرب شغلهم/g, 'مجربة شغلهم')
+             .replace(/كنت محتار/g, 'كنت محتارة');
+    }
+    return { question: q, review: r };
+}
+
+// توليد حوار تفاعلي ثنائي مرتبط مباشرة بموضوع الكابشن عبر openai/gpt-oss-120b مع مراعاة أجناس الحسابين
+async function generateGroqConversationPair(postContent = '', genderA = 'male', genderB = 'male', topicAnalysis = null) {
+    const isAFemale = genderA === 'female';
+    const isBFemale = genderB === 'female';
+
+    const topicContext = topicAnalysis
+        ? `\nتحليل الكابشن المستخرج:\n- الموضوع الأساسي: ${topicAnalysis.topic}\n- الخدمة/المنتج المحدد: ${topicAnalysis.serviceOrProduct || topicAnalysis.topic}\n- النقاط المذكورة في البوست: ${(topicAnalysis.keyPoints || []).join(' | ')}\n- الهدف/المشكلة: ${topicAnalysis.customerPainOrGoal || ''}`
+        : '';
 
     const systemPrompt = `أنت خبير سيكولوجية مبيعات وسوشيال ميديا في السوق المصري.
-المهمة: ابتكر "حواراً تفاعلياً ثنائياً واقعياً وذكياً جداً" (2-Person Social Proof Thread) بين شخصين مصريين عاديين على منشور فيسبوك لصفحة تجارية/تسويقية.
+المهمة: اقرأ كابشن المنشور بدقة، ثم ابتكر "حواراً تفاعلياً ثنائياً واقعياً" (2-Person Thread) بين شخصين مصريين عاديين يرتبط ارتباطاً مباشراً 100% بموضوع هذا الكابشن تحديداً.${topicContext}
 
-- الشخص الأول (حساب أ - استفسار بيعي فضولي): يسأل سؤالاً ذكياً بلهجة مصرية عامية عادية عن الأسعار أو الباقات أو تفاصيل الخدمة المطروحة في كابشن المنشور، يثير اهتمام المتابعين.
-- الشخص الثاني (حساب ب - عميل سابق جرب الخدمة): يرد عليه في نفس التعليق بلهجة مصرية عامية طبيعية 100% يشهد بجودة الشغل وتجربته الناجحة مع فريق العمل وسرعة ردهم ويوصيه بالتواصل معهم.
+- الشخص الأول (حساب أ - سؤال عملي عن موضوع الكابشن تحديداً):
+  * جنس الحساب: ${isAFemale ? 'أنثى (فتاة/سيدة)' : 'ذكر (شاب/رجل)'}
+  * المطلوب: ${isAFemale ? 'تسأل بصيغة المؤنث حصراً عن نقطة أو خدمة محددة مذكورة في الكابشن نفسه بلهجة عامية مصرية طبيعية.' : 'يسأل بصيغة المذكر عن نقطة أو خدمة محددة مذكورة في الكابشن نفسه بلهجة عامية مصرية عفوية.'}
+  * ممنوع تماماً طرح سؤال عام لا يخص الكابشن (مثل السؤال عن "باقات السوشيال ميديا" إذا كان الكابشن عن خرائط جوجل أو سيستم مطاعم أو توثيق!).
+
+- الشخص الثاني (حساب ب - شخص يرد بتجربة أو رأي عملي على نفس موضوع الكابشن ويجيب حساب أ):
+  * جنس الحساب: ${isBFemale ? 'أنثى (فتاة/سيدة)' : 'ذكر (شاب/رجل)'}
+  * أسلوب الحديث عن نفسها/نفسه: ${isBFemale ? 'تتحدث عن تجربتها بصيغة المؤنث ("أنا جربت معاهم..."، "الموضوع ده فرق معايا...")' : 'يتحدث عن تجربته بصيغة المذكر ("أنا جربت معاهم..."، "الشغل ده فرق معايا...")'}
+  * مخاطبة الشخص الأول: ${isAFemale
+      ? 'خاطب صاحبة السؤال بصيغة المؤنث ("يا أختي", "يا فندم", "هيفيدوكي", "اتواصلي معاهم"). ممنوع مناداتها بصيغة المذكر!'
+      : 'خاطب صاحب السؤال بصيغة المذكر ("يا غالي", "يا فندم", "هيفيدوك", "اتواصل معاهم").'}
 
 الشروط الصارمة:
-1. لهجة مصرية عامية 100% طبيعية عفوية بدون أي كلمات فصحى نهائياً (ممنوع: متقن، باهر، أرجو، نرجو، إلى الأمام، حيال، تبارك، تفاصيلكم).
-2. عدم ذكر اسم "Raslans" نهائياً، واستخدام "فريق العمل" أو "الشباب" أو "الناس دي" أو "شغلهم".
-3. ممنوع منعاً باتاً أي إيموجي أو رموز تعبيرية نهائياً (حروف وكلمات فقط).
-4. الرد بصيغة JSON حصراً بالشكل:
+1. الارتباط التام بالكابشن: يجب أن يظهر بوضوح في السؤال والرد أنهما يتكلمان عن نفس موضوع الكابشن المحدد.
+2. الطول الطبيعي: كل من السؤال والرد يكون مختصراً وطبيعياً جداً في جملة واحدة أو جملتين قصيرتين كتعليق فيسبوك سريع (بحد أقصى 20 كلمة لكل منهما).
+3. لهجة مصرية عامية 100% طبيعية عفوية بدون كلمات فصحى متكلفة أو تكرار "يا فندم".
+4. عدم ذكر اسم "Raslans" نهائياً، واستخدام "فريق العمل" أو "الشباب" أو "الناس دي".
+5. ممنوع منعاً باتاً أي إيموجي أو رموز تعبيرية.
+6. الرد بصيغة JSON حصراً بالشكل:
 {
-  "question": "نص استفسار الحساب أ",
-  "review": "نص شهادة وتجربة الحساب ب رداً عليه"
+  "question": "نص استفسار الحساب أ المرتبط بالكابشن",
+  "review": "نص رد وتجربة الحساب ب على نفس الموضوع"
 }`;
 
-    try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                model: 'openai/gpt-oss-120b',
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: postContent ? `كابشن المنشور:\n${postContent.substring(0, 350)}` : 'منشور عن خدمات التسويق وتوثيق الحسابات الإعلانية' }
-                ],
-                response_format: { type: 'json_object' },
-                temperature: 0.9,
-                max_tokens: 800
-            })
-        });
+    const res = await callGroqChat({
+        messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: postContent ? `كابشن المنشور الكامل:\n${postContent.substring(0, 1500)}` : 'منشور عن خدمات التسويق الرقمي وتطوير الأعمال' }
+        ],
+        temperature: 0.85,
+        max_tokens: 650,
+        response_format: { type: 'json_object' }
+    });
 
-        const data = await res.json();
-        const content = data.choices?.[0]?.message?.content;
-        if (content) {
-            const parsed = JSON.parse(content);
+    if (res.ok && res.content) {
+        try {
+            const parsed = JSON.parse(res.content);
             if (parsed.question && parsed.review) {
                 return {
                     question: removeEmojis(parsed.question.replace(/^["']|["']$/g, '').trim()),
                     review: removeEmojis(parsed.review.replace(/^["']|["']$/g, '').trim())
                 };
             }
+        } catch (e) {
+            console.warn('[Groq AI Conversation JSON Parse Error]:', e.message);
         }
-    } catch (e) {
-        console.warn('[Groq AI Conversation Pair Error]:', e.message);
     }
 
-    return DEFAULT_CONVERSATION_PAIRS[Math.floor(Math.random() * DEFAULT_CONVERSATION_PAIRS.length)];
+    return getFallbackConversationPair(genderA, genderB, postContent);
 }
 
 // محاكاة كتابة إنسانية واقعية
@@ -442,7 +714,34 @@ function deleteAccount(accountId) {
     return { success: true };
 }
 
-// تنفيذ التفاعل لمنشور واحد عبر حساب واحد
+// تحديث جنس الحساب (ذكر / أنثى)
+function updateAccountGender(accountId, gender) {
+    const accounts = loadAccounts();
+    const acc = accounts.find(a => a.id === accountId || a.name === accountId);
+    if (!acc) return { success: false, message: 'الحساب غير موجود' };
+    acc.gender = gender === 'female' ? 'female' : 'male';
+    saveAccounts(accounts);
+    addLog(`🚻 تم تحديث جنس الحساب "${acc.name}" إلى ${acc.gender === 'female' ? 'أنثى 👩' : 'ذكر 👨'}.`);
+    return { success: true, message: `تم تحديث جنس الحساب "${acc.name}" إلى ${acc.gender === 'female' ? 'أنثى 👩' : 'ذكر 👨'} بنجاح.`, account: acc };
+}
+
+// دالة مساعدة لتحديد جنس الحساب بدقة (تدعم كائن الحساب أو معرفه النصي)
+function getAccountGender(accountOrId) {
+    if (!accountOrId) return 'male';
+    let account = accountOrId;
+    if (typeof accountOrId === 'string') {
+        const accounts = loadAccounts();
+        account = accounts.find(a => a.id === accountOrId || a.name === accountOrId) || { name: accountOrId };
+    }
+    if (account.gender === 'female' || account.gender === 'male') return account.gender;
+    if (account.fbName) {
+        const g = detectGender(account.fbName).gender;
+        if (g === 'female' || g === 'male') return g;
+    }
+    const g = detectGender(account.name).gender;
+    return g === 'female' ? 'female' : 'male';
+}
+
 // تنفيذ التفاعل لمنشور واحد عبر حساب واحد
 async function boostOneAccountOnPost(account, postUrl, options, commentText) {
     let browser;
@@ -867,7 +1166,7 @@ async function boostOneAccountOnPost(account, postUrl, options, commentText) {
         await browser.close();
         activeBrowser = null;
         
-        const anyTaskCompleted = didLike || wasAlreadyLiked || didComment || didShare;
+        const anyTaskCompleted = didLike || wasAlreadyLiked || didComment || didShare || (!options.doLike && !options.doComment && !options.doShare);
         return {
             success: anyTaskCompleted,
             didLike,
@@ -972,19 +1271,37 @@ async function startBoosterCycle({
 
             let postSuccessCount = 0;
 
-            // إعداد خيط المحادثة التفاعلية (استفسار بيعي + رد بتجربة عميل إيجابية)
+            // تحديد عدد التعليقات المستهدفة للمنشور بدقة (من 1 إلى 3 تعليقات فقط وفق طلب العميل)
+            let targetCommentCount = 0;
+            if (doComment && postAccounts.length > 0) {
+                targetCommentCount = Math.min(postAccounts.length, randomBetween(1, 3));
+            }
+
+            // جلب كابشن المنشور الفعلي وتحليله عبر Groq (openai/gpt-oss-120b) لربط التعليقات بموضوع البوست بدقة
+            let resolvedCaption = postContent;
+            let topicAnalysis = null;
+            if (targetCommentCount > 0) {
+                resolvedCaption = await resolveCaptionForPost(currentUrl, postContent, postAccounts[0], isHeadless);
+                if (useGroqAi && resolvedCaption) {
+                    addLog('🧠 جاري تحليل كابشن المنشور عبر Groq (openai/gpt-oss-120b) لربط التعليقات بموضوع المنشور...');
+                    topicAnalysis = await analyzePostTopicWithGroq(resolvedCaption);
+                }
+            }
+
+            // إعداد خيط المحادثة التفاعلية إذا كان عدد التعليقات 2 أو أكثر مع مراعاة جنس الحسابين
             let conversationPair = null;
             let lastQuestionSnippet = '';
-            if (conversationThreads && doComment && postAccounts.length >= 2) {
+            if (conversationThreads && targetCommentCount >= 2 && postAccounts.length >= 2) {
+                const g0 = getAccountGender(postAccounts[0]);
+                const g1 = getAccountGender(postAccounts[1]);
                 if (useGroqAi) {
-                    addLog(`🎭 جاري استدعاء Groq AI لتوليد محادثة تفاعلية مصرية واقعية (سؤال بيعي + تزكية عميل)...`);
-                    conversationPair = await generateGroqConversationPair(postContent);
+                    addLog(`🎭 جاري استدعاء Groq AI (openai/gpt-oss-120b) لتوليد محادثة مرتبطة بموضوع الكابشن (أ: ${g0 === 'female' ? 'أنثى 👩' : 'ذكر 👨'} + ب: ${g1 === 'female' ? 'أنثى 👩' : 'ذكر 👨'})...`);
+                    conversationPair = await generateGroqConversationPair(resolvedCaption, g0, g1, topicAnalysis);
                 }
                 if (!conversationPair) {
-                    const pick = DEFAULT_CONVERSATION_PAIRS[Math.floor(Math.random() * DEFAULT_CONVERSATION_PAIRS.length)];
-                    conversationPair = { question: pick.q, review: pick.a };
+                    conversationPair = getFallbackConversationPair(g0, g1, resolvedCaption);
                 }
-                addLog(`🎭 تم تجهيز الخيط التفاعلي بنجاح:\n   👤 [حساب أ - استفسار]: "${conversationPair.question}"\n   👤 [حساب ب - تزكية]: "${conversationPair.review}"`);
+                addLog(`🎭 تم تجهيز الخيط التفاعلي المرتبط بالموضوع:\n   👤 [حساب أ - ${g0 === 'female' ? 'أنثى 👩' : 'ذكر 👨'}]: "${conversationPair.question}"\n   👤 [حساب ب - ${g1 === 'female' ? 'أنثى 👩' : 'ذكر 👨'}]: "${conversationPair.review}"`);
             }
 
             await notifyTelegram(
@@ -992,8 +1309,9 @@ async function startBoosterCycle({
                 `━━━━━━━━━━━━━━━━━━━━\n` +
                 `🔗 <b>رابط المنشور:</b> <a href="${currentUrl}">اضغط هنا لفتح المنشور</a>\n` +
                 `👥 <b>عدد الحسابات:</b> ${postAccounts.length} حساب (${postAccounts.map(a => a.name).join(', ')})\n` +
-                `🎭 <b>المحادثة التفاعلية:</b> ${conversationPair ? 'مفعّلة (سؤال بيعي + تزكية عميل)' : 'تعليقات فردية'}\n` +
-                `🎲 <b>التوزيع:</b> مهام عشوائية ذكية بفواصل زمنية أمنية`
+                `💬 <b>التعليقات المجدولة:</b> ${targetCommentCount} تعليق (بين 1 إلى 3 تعليقات)\n` +
+                `🎭 <b>المحادثة التفاعلية:</b> ${conversationPair ? 'مفعّلة (استفسار + تزكية مطابقة للجنس)' : (targetCommentCount > 0 ? 'تعليقات فردية ذكية' : 'بدون تعليقات')}\n` +
+                `🎲 <b>باقي الحسابات:</b> مشاركات وإعجابات عشوائية بفواصل زمنية أمنية`
             );
 
             for (let aIdx = 0; aIdx < postAccounts.length; aIdx++) {
@@ -1003,61 +1321,55 @@ async function startBoosterCycle({
                 }
 
                 const acc = postAccounts[aIdx];
+                const accGender = getAccountGender(acc);
                 boosterState.currentAccountIndex = aIdx + 1;
                 boosterState.currentAccountName = acc.name;
-                boosterState.statusText = `المنشور (${pIdx + 1}/${allUrls.length}) | حساب (${aIdx + 1}/${postAccounts.length}): ${acc.name}`;
+                boosterState.statusText = `المنشور (${pIdx + 1}/${allUrls.length}) | حساب (${aIdx + 1}/${postAccounts.length}): ${acc.name} [${accGender === 'female' ? 'أنثى 👩' : 'ذكر 👨'}]`;
 
-                // تحديد المهام المخصصة لهذا الحساب تحديداً (عشوائية أو ثابتة)
-                let accountDoLike = doLike;
-                let accountDoComment = doComment;
-                let accountDoShare = doShare;
+                let accountDoLike = false;
+                let accountDoComment = false;
+                let accountDoShare = false;
                 let accountReplyToSnippet = '';
-                let isThreadAccount = false;
-
-                if (randomizeTasks) {
-                    // التوزيع الذكي الواقعي المحدث:
-                    // 1. التفاعل (Like 👍 أو Love ❤️): النسبة الأكبر والأعلى محاكاة للتفاعل الطبيعي (~88%)
-                    accountDoLike = doLike ? (Math.random() < 0.88) : false;
-                    // 2. المشاركة (Share 🔄): النسبة الكبيرة التالية لنشر البوست وتوسيعه (~65%)
-                    accountDoShare = doShare ? (Math.random() < 0.65) : false;
-                    // 3. التعليقات: قليلة جداً ومحصورة حصرياً لحسابين فقط لتفادي تكرار نفس الحسابات
-                    accountDoComment = false;
-                }
-
-                // تخصيص أدوار المحادثة التفاعلية لحساب 0 وحساب 1 فقط (للحفاظ على قلة التعليقات وتفادي تكرار المعلقين)
                 let commentText = '';
-                if (conversationPair && aIdx === 0) {
-                    // حساب (أ): استفسار العميل البيعي
-                    isThreadAccount = true;
+
+                // الفرز الذكي للمهام وفق طلب العميل:
+                // 1 إلى 3 حسابات فقط مخصصة للتعليقات، وباقي الحسابات مشاركة وإعجابات عشوائياً
+                if (aIdx < targetCommentCount) {
                     accountDoComment = true;
-                    commentText = conversationPair.question;
-                    lastQuestionSnippet = conversationPair.question;
-                    accountReplyToSnippet = '';
-                    addLog(`[${acc.name}] 🎭 [حساب أ]: مخصص لطرح استفسار بيعي جذاب: "${commentText}"`);
-                } else if (conversationPair && aIdx === 1) {
-                    // حساب (ب): الرد بتجربة إيجابية مباشرة داخل نفس الخيط
-                    isThreadAccount = true;
-                    accountDoComment = true;
-                    commentText = conversationPair.review;
-                    accountReplyToSnippet = lastQuestionSnippet || conversationPair.question;
-                    addLog(`[${acc.name}] 🎭 [حساب ب]: مخصص للرد بتزكية إيجابية تحت استفسار حساب أ مباشرة: "${commentText}"`);
-                } else if (!conversationPair && aIdx < 2 && doComment) {
-                    // في حال عدم تفعيل المحادثات التفاعلية: حد أقصى تعليق أو تعليقين فقط للمنشور بالكامل
-                    accountDoComment = Math.random() < 0.35;
-                    if (accountDoComment) {
+                    // الحسابات المعلقة تتفاعل بإعجاب بنسبة واقعية مرتفعة (~90%)
+                    accountDoLike = doLike ? (Math.random() < 0.90) : false;
+                    accountDoShare = doShare ? (Math.random() < 0.40) : false;
+
+                    if (conversationPair && aIdx === 0) {
+                        commentText = conversationPair.question;
+                        lastQuestionSnippet = conversationPair.question;
+                        accountReplyToSnippet = '';
+                        addLog(`[${acc.name}] 🎭 [حساب أ - ${accGender === 'female' ? 'أنثى 👩' : 'ذكر 👨'}]: استفسار بيعي جذاب: "${commentText}"`);
+                    } else if (conversationPair && aIdx === 1) {
+                        commentText = conversationPair.review;
+                        accountReplyToSnippet = lastQuestionSnippet || conversationPair.question;
+                        addLog(`[${acc.name}] 🎭 [حساب ب - ${accGender === 'female' ? 'أنثى 👩' : 'ذكر 👨'}]: رد بتزكية إيجابية تحت استفسار أ مباشرة: "${commentText}"`);
+                    } else {
+                        // التعليق الثالث (أو التعليق الفردي في حال تعليق واحد فقط)
                         if (useGroqAi) {
-                            addLog(`[${acc.name}] 🤖 جاري استدعاء Groq AI لتوليد تعليق ذكي فريد...`);
-                            let candidate = await generateGroqComment(postContent, aIdx);
+                            addLog(`[${acc.name}] 🤖 استدعاء Groq AI (openai/gpt-oss-120b) لتوليد تعليق مرتبط بالكابشن (${accGender === 'female' ? 'بصيغة المؤنث 👩' : 'بصيغة المذكر 👨'})...`);
+                            let candidate = await generateGroqComment(resolvedCaption, aIdx, accGender, topicAnalysis, Array.from(usedCommentsThisPost));
                             if (candidate && !usedCommentsThisPost.has(candidate)) {
                                 commentText = candidate;
                             } else if (candidate) {
-                                candidate = await generateGroqComment(postContent, aIdx + 7);
+                                candidate = await generateGroqComment(resolvedCaption, aIdx + 5, accGender, topicAnalysis, Array.from(usedCommentsThisPost));
                                 if (candidate && !usedCommentsThisPost.has(candidate)) {
                                     commentText = candidate;
                                 }
                             }
-                            if (commentText) {
-                                addLog(`[${acc.name}] ✨ تعليق Groq AI الفريد: "${commentText}"`);
+                        }
+
+                        if (!commentText) {
+                            const bucket = detectTopicFallbackBucket(resolvedCaption);
+                            if (bucket) {
+                                const bList = accGender === 'female' ? bucket.femaleComments : bucket.maleComments;
+                                const unusedBucket = bList.find(c => !usedCommentsThisPost.has(c));
+                                if (unusedBucket) commentText = unusedBucket;
                             }
                         }
 
@@ -1066,12 +1378,30 @@ async function startBoosterCycle({
                             if (availableManual.length > 0) {
                                 const pickIdx = Math.floor(Math.random() * availableManual.length);
                                 commentText = availableManual[pickIdx];
-                            } else if (manualComments.length > 0) {
-                                const base = manualComments[aIdx % manualComments.length];
-                                const variations = ['بالتوفيق يا رب', 'عاش والله', 'تحياتي لكم', 'كل الدعم والتقدير', 'ألف مبروك', 'دمتم متميزين'];
-                                const v = variations[aIdx % variations.length];
-                                commentText = `${base} - ${v}`;
+                            } else {
+                                const femaleVariations = ['فكرة المنشور واضحة ومهمة جداً لأي صاحب نشاط عايز يطور شغله', 'التفاصيل دي فعلاً بتفرق مع أي بيزنس عايز يوصل لعملاء أكتر'];
+                                const maleVariations = ['الكلام في البوست ده في الصميم ومهم جداً لأي صاحب مشروع', 'النقط اللي في المنشور دي فعلاً بتفرق جداً في نتائج أي نشاط'];
+                                const list = accGender === 'female' ? femaleVariations : maleVariations;
+                                commentText = list[aIdx % list.length];
                             }
+                        }
+                        addLog(`[${acc.name}] 💬 [تعليق مستقل - ${accGender === 'female' ? 'أنثى 👩' : 'ذكر 👨'}]: "${commentText}"`);
+                    }
+                } else {
+                    // باقي الحسابات: مشاركة وإعجابات بشكل عشوائي بدون أي تعليق
+                    accountDoComment = false;
+                    accountDoLike = doLike ? (Math.random() < 0.85) : false;
+                    accountDoShare = doShare ? (Math.random() < 0.60) : false;
+
+                    // 🛡️ صمام أمان قاطع: لا يمكن إسناد 0 مهام لأي حساب حتى لا تظهر مهمة [تصفح] وتفشل العملية!
+                    if (!accountDoLike && !accountDoShare) {
+                        if (doLike && doShare) {
+                            if (Math.random() < 0.60) accountDoLike = true;
+                            else accountDoShare = true;
+                        } else if (doLike) {
+                            accountDoLike = true;
+                        } else if (doShare) {
+                            accountDoShare = true;
                         }
                     }
                 }
@@ -1090,12 +1420,12 @@ async function startBoosterCycle({
                 }
                 if (accountDoShare) assignedTasksSummary.push('🔄 مشاركة');
 
-                addLog(`[${acc.name}] 🎯 مهام الحساب في هذا المنشور: [${assignedTasksSummary.join(' + ') || 'تخطي'}]`);
+                addLog(`[${acc.name}] 🎯 مهام الحساب في هذا المنشور: [${assignedTasksSummary.join(' + ')}]`);
 
                 // إشعار بدء تنفيذ مهام الحساب
                 await notifyTelegram(
-                    `⏳ <b>جاري تفاعل الحساب:</b> 👤 <b>${acc.name}</b> (${aIdx + 1}/${postAccounts.length})\n` +
-                    `🎯 <b>المهام المجدولة:</b> [${assignedTasksSummary.join(' + ') || 'تصفح'}]`
+                    `⏳ <b>جاري تفاعل الحساب:</b> 👤 <b>${acc.name}</b> (${aIdx + 1}/${postAccounts.length}) [${accGender === 'female' ? '👩 أنثى' : '👨 ذكر'}]\n` +
+                    `🎯 <b>المهام المجدولة:</b> [${assignedTasksSummary.join(' + ')}]`
                 );
 
                 // اختيار نوع التفاعل عشوائياً بين أحببته (Love ❤️) وإعجاب (Like 👍)
@@ -1295,11 +1625,16 @@ module.exports = {
     saveBoosterConfig,
     generateGroqComment,
     generateGroqConversationPair,
+    analyzePostTopicWithGroq,
+    resolveCaptionForPost,
+    detectTopicFallbackBucket,
     DEFAULT_CONVERSATION_PAIRS,
     addAccountWizard,
     openAccountBrowser,
     toggleAccount,
     deleteAccount,
+    updateAccountGender,
+    getAccountGender,
     checkAccountSession,
     checkAllAccountsHealth,
     startBoosterCycle,

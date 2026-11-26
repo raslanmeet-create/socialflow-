@@ -14,3 +14,5 @@ fb_chrome_session/
 fb_booster_accounts.json
 scratch/
 client_config.json
+extracted_booster_sessions.json
+main_bot_session.json

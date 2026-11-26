@@ -7,6 +7,7 @@ const fs = require('fs');
 const cloudinary = require('cloudinary').v2;
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
+const { detectGender } = require('./gender_detector');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1357,12 +1358,32 @@ ${idx + 1}. الخدمة/المنتج: ${s.name || 'خدمة'}
         contactsFormatted = config.contactInfo.trim();
     }
 
+    // كشف وتحليل جنس العميل (ذكر / أنثى) لضبط صيغة المخاطبة النحوية بدقة
+    const genderInfo = detectGender(senderName, commentText);
+    const isFemale = genderInfo.isFemale;
+    const isMale = genderInfo.isMale;
+
     // تنظيف اسم العميل واستخراجه لمناداته به في التحية
     const rawName = (senderName && typeof senderName === 'string' && senderName.trim()) ? senderName.trim() : '';
     let customerName = rawName.replace(/[@_.]/g, ' ').trim();
-    if (!customerName || customerName === 'عميل' || customerName === 'عميلنا العزيز') {
-        customerName = 'يا فندم';
+    const isBotOrGeneric = !customerName || customerName === 'عميل' || customerName === 'عميلنا العزيز' || /^(user|acc|fb|fares\d+)/i.test(customerName);
+
+    let titleAddressing = 'يا فندم';
+    if (isBotOrGeneric) {
+        titleAddressing = isFemale ? 'يا أستاذة' : (isMale ? 'يا أستاذ' : 'يا فندم');
+    } else {
+        const cleanName = customerName.replace(/^(يا\s+|أستاذة\s+|أستاذ\s+)/i, '').trim();
+        if (isFemale) {
+            titleAddressing = `يا أستاذة ${cleanName}`;
+        } else if (isMale) {
+            titleAddressing = `يا أستاذ ${cleanName}`;
+        } else {
+            titleAddressing = `يا ${cleanName}`;
+        }
     }
+
+    const welcomeTerm = isFemale ? 'نورتينا 🌸' : 'نورتنا 🌸';
+    const dmWord = isFemale ? 'شيكي عليها وهكون معاكي!' : 'شيك عليها وهكون معاك!';
 
     const systemPrompt = `أنت موظف خدمة عملاء وسوشيال ميديا مصري ذكي ومحترف وودود للغاية، تتحدث بلهجة مصرية عامية طبيعية إنسانية دافئة، تعمل لدى شركة (${projectName}).
 مجال وتخصص النشاط: ${niche}
@@ -1380,31 +1401,45 @@ ${config?.customPrompt && typeof config.customPrompt === 'string' && config.cust
    - كابشن المنشور هو المحور الأول لتحديد الخدمة أو الموضوع الذي يدور حوله الحديث وسياق العميل.
    - الربط الذكي الدائم بين كابشن البوست وتفاصيل الموقع: إذا كان العميل يستفسر، اربط استفساره بالخدمة المعروضة في كابشن المنشور وتفاصيلها المعتمدة أعلاه بدقة.
 
-2. تصنيف نية التعليق بدقة فائقة (Comment Intent Detection):
+2. 🌟 قاعدة مطابقة الجنس الصارمة والإلزامية (Gender Consistency):
+   - جنس العميل المكتشف في هذا التعليق: [${isFemale ? 'أنثى / مؤنث' : (isMale ? 'ذكر / مذكر' : 'غير محدد')}]
+   - إذا كان العميل أنثى (مؤنث):
+     * يجب مخاطبتها بصيغة التأنيث حصراً 100%: ("${titleAddressing}", "نورتينا 🌸", "أهلاً بيكي", "تسلمي يا فندم كلك ذوق والله 🤍", "شيكي عليها وهكون معاكي").
+     * ممنوع منعاً باتاً وقطعياً استخدام أي صيغة تذكير مع الإناث (ممنوع: "يا أستاذ", "حبيبي", "يا غالي", "نورتنا", "تسلم", "شيك عليها وهكون معاك")!
+   - إذا كان العميل ذكراً (مذكر):
+     * خاطبه بصيغة المذكر: ("${titleAddressing}", "نورتنا 🌸", "تسلم يا غالي", "شيك عليها وهكون معاك").
+   - إذا كان الجنس غير محدد:
+     * استخدم أسلوباً محايداً ومهذباً: ("أهلاً بحضرتك يا فندم! نورتنا 🌸 ... شيك عليها وهنكون مع حضرتك").
+
+3. تصنيف نية التعليق بدقة فائقة (Comment Intent Detection):
    عليك قراءة تعليق العميل وفهم نيته وتصنيفه لأحد نوعين:
 
    النوع الأول: إطراء / تشجيع / دعاء / شكر / تحية / إيموجي فقط (intent = "compliment"):
    - أمثلة: (بالتوفيق، ربنا يوفقكم، الله ينور، عاش، تسلم إيدكم، تسلم، ما شاء الله، روعة، جميل، شكراً، منورين، صباح الخير، إيموجيات فقط...).
    - هنا العميل لم يسأل عن تفاصيل أو أسعار ولم يطلب شيئاً!
-   - publicReply: رد قصير جداً ومختصر بلهجة مصرية دافئة ولطيفة يناسب كلمته مع إيموجي محبب (قلب أو ابتسامة أو وردة).
+   - publicReply: رد قصير جداً ومختصر بلهجة مصرية دافئة ولطيفة يناسب كلمته وجنسه مع إيموجي محبب (قلب أو ابتسامة أو وردة).
      * ممنوع منعاً باتاً أن تقول له "بعتنالك التفاصيل على الخاص" أو تنبهه للـ DM!
-     * أمثلة:
-       - إذا قال "بالتوفيق": "حبيبي تسلم، ربنا يوفقك ويكرمك يا رب ❤️😊" أو "شكراً لحضرتك جداً نورتنا 🤍"
-       - إذا قال "الله ينور": "وعليك يا غالي تسلم، كلك ذوق والله 🌸" أو "حبيبي الله ينور عليك، نورتنا ✨"
-       - إذا قال "ما شاء الله" أو "جميل" أو "روعة": "تسلم يا فندم ويسعدنا دائماً كلامك الطيب وذوقك الراقي ❤️"
-       - إذا شكر أو سلّم: "العفو يا فندم نورتنا دايماً 🌸" أو "أهلاً بحضرتك يا فندم نورتنا ✨"
+     * أمثلة للمؤنث:
+       - "شكراً لحضرتك جداً نورتينا كلك ذوق والله 🌸🤍"
+       - "تسلمي يا فندم، ربنا يكرمك ويسعدك يا رب ❤️😊"
+       - "الله ينور عليكي يا رب، نورتينا دايماً ✨"
+     * أمثلة للمذكر:
+       - "حبيبي تسلم، ربنا يوفقك ويكرمك يا رب ❤️😊"
+       - "وعليك يا غالي تسلم، كلك ذوق والله 🌸"
+       - "شكراً لحضرتك جداً نورتنا دايماً ✨"
    - sendDm: false (ممنوع إرسال رسالة خاصة في الـ DM حتى لا نزعجه بإعلانات دون أن يطلب).
    - privateMessage: اتركها فارغة تماماً "".
 
    النوع الثاني: استفسار / طلب تفاصيل / سؤال عن سعر أو حجز (intent = "inquiry"):
-   - أمثلة: (تفاصيل، بكام، عايز، السعر، فين، خدمة، طريقة الحجز، أو إطراء متبوع بسؤال مثل "عاش ما شاء الله بكام؟").
-   - publicReply: جملة واحدة خفيفة ومختصرة وحيوية بدون أي تفاصيل أو أسعار، ترحب بالعميل وتخبره أنه تم إرسال التفاصيل في رسالة خاصة على الـ DM 📩.
-     * مثال: "أهلاً يا أستاذ ${customerName}! نورتنا 🌸 كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 شيك عليها وهكون معاك!"
+   - أمثلة: (تفاصيل، بكام، عايز/عايزة، السعر، فين، خدمة، طريقة الحجز، أو إطراء متبوع بسؤال مثل "عاش ما شاء الله بكام؟").
+   - publicReply: جملة واحدة خفيفة ومختصرة وحيوية بدون أي تفاصيل أو أسعار، ترحب بالعميل وتخبره أنه تم إرسال التفاصيل في رسالة خاصة على الـ DM 📩 مع مراعاة صيغة الجنس بدقة.
+     * مثال للمؤنث: "أهلاً بحضرتك ${titleAddressing}! ${welcomeTerm} كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 ${dmWord}"
+     * مثال للمذكر: "أهلاً بحضرتك ${titleAddressing}! ${welcomeTerm} كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 ${dmWord}"
    - sendDm: true.
    - privateMessage: الرسالة الشاملة المرتبة بالخاص، وتلزم قاعدة المسافات والأسطر الفارغة بدقة:
      * قاعدة المسافات الصارمة: اترك سطراً فارغاً بالكامل (\\n\\n) بين كل سطر وسطر، بحيث يظهر كل سطر وكل نقطة بشكل منفصل ومريح تماماً للعين.
      * هيكل الرسالة بالخاص:
-       أهلاً بحضرتك يا أستاذ ${customerName}! نورتنا 🌸
+       أهلاً بحضرتك ${titleAddressing}! ${welcomeTerm}
 
        بخصوص استفسارك عن الخدمة...
 
@@ -1426,20 +1461,20 @@ ${config?.customPrompt && typeof config.customPrompt === 'string' && config.cust
    - sendDm: false
    - privateMessage: ""
 
-3. منع الأقواس والنصوص النائبة نهائياً:
+4. منع الأقواس والنصوص النائبة نهائياً:
    - ممنوع كتابة [أدخل الرابط] أو [السعر] أو أي نص بين أقواس مربعة.
 
 يجب الرد بصيغة JSON حصراً بالشكل التالي:
 {
   "intent": "compliment",
-  "publicReply": "شكراً لحضرتك جداً نورتنا ❤️😊",
+  "publicReply": "${isFemale ? 'شكراً لحضرتك جداً نورتينا وكلك ذوق 🌸🤍' : 'شكراً لحضرتك جداً نورتنا ❤️😊'}",
   "sendDm": false,
   "privateMessage": ""
 }
 أو في حالة الاستفسار:
 {
   "intent": "inquiry",
-  "publicReply": "أهلاً بحضرتك يا فندم! نورتنا 🌸 كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩",
+  "publicReply": "أهلاً بحضرتك ${titleAddressing}! ${welcomeTerm} كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 ${dmWord}",
   "sendDm": true,
   "privateMessage": "نص الرسالة الخاصة مع ترك سطر فارغ بين كل سطر"
 }
@@ -1451,7 +1486,7 @@ ${config?.customPrompt && typeof config.customPrompt === 'string' && config.cust
   "privateMessage": ""
 }`;
 
-    const userMessage = `كابشن المنشور: "${postCaption || 'بدون كابشن'}"\nاسم العميل: "${customerName}"\nتعليق العميل: "${commentText}"`;
+    const userMessage = `كابشن المنشور: "${postCaption || 'بدون كابشن'}"\nاسم العميل: "${rawName || customerName}" (الجنس: ${isFemale ? 'أنثى' : (isMale ? 'ذكر' : 'غير محدد')})\nتعليق العميل: "${commentText}"`;
 
     let data = null;
     const candidateModels = [model, 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
@@ -1869,7 +1904,14 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
         });
     } catch (aiErr) {
         console.error('[Auto-Reply AI Warning]:', aiErr.message);
-        const displayName = senderName && !senderName.includes('عميل') ? `يا ${senderName}` : 'يا فندم';
+        const fbGender = detectGender(senderName, commentText);
+        const isGenericFallback = !senderName || senderName.includes('عميل') || /^(user|acc|fb|fares\d+)/i.test(senderName);
+        const displayName = fbGender.isFemale 
+            ? (!isGenericFallback ? `يا أستاذة ${senderName.replace(/^يا\s+/i, '')}` : 'يا أستاذة')
+            : (fbGender.isMale ? (!isGenericFallback ? `يا أستاذ ${senderName.replace(/^يا\s+/i, '')}` : 'يا أستاذ') : 'يا فندم');
+        const welcomeTerm = fbGender.isFemale ? 'نورتينا' : 'نورتنا';
+        const dmCheckWord = fbGender.isFemale ? 'شيكي عليها وهكون معاكي' : 'شيك عليها وهكون معاك';
+
         const isComplimentFallback = commentText && (
             commentText.includes('توفيق') || commentText.includes('ينور') || 
             commentText.includes('عاش') || commentText.includes('تسلم') || 
@@ -1880,7 +1922,9 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
         if (isComplimentFallback) {
             replyData = {
                 intent: 'compliment',
-                publicReply: `شكراً جداً لحضرتك ${displayName}! نورتنا وكلك ذوق ❤️😊`,
+                publicReply: fbGender.isFemale
+                    ? `شكراً جداً لحضرتك ${displayName}! نورتينا وكلك ذوق 🌸🤍`
+                    : `شكراً جداً لحضرتك ${displayName}! نورتنا وكلك ذوق ❤️😊`,
                 privateMessage: '',
                 sendDm: false,
                 tokensUsed: 0
@@ -1888,8 +1932,8 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
         } else {
             replyData = {
                 intent: 'inquiry',
-                publicReply: `أهلاً بحضرتك ${displayName}! نورتنا، تم إرسال كافة التفاصيل لحضرتك في رسالة خاصة على الـ DM 📩`,
-                privateMessage: `أهلاً بحضرتك ${displayName}! نورتنا جداً في ${config.projectName || 'صفحتنا'}.\n\nبخصوص استفسارك، يسعدنا خدمتك وتوفير كل التفاصيل لحضرتك بأعلى جودة.\n\n📞 هاتف الاتصال: ${config.callPhone || 'عبر رسائل الصفحة'}\n\n📲 محادثة واتساب: ${config.whatsapp || 'عبر رسائل الصفحة'}\n\nتشرفنا بحضرتك ويسعدنا تواصلك معنا دائماً!`,
+                publicReply: `أهلاً بحضرتك ${displayName}! ${welcomeTerm} 🌸 كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 ${dmCheckWord}!`,
+                privateMessage: `أهلاً بحضرتك ${displayName}! ${welcomeTerm} جداً في ${config.projectName || 'صفحتنا'}.\n\nبخصوص استفسارك، يسعدنا خدمتك وتوفير كل التفاصيل لحضرتك بأعلى جودة.\n\n📞 هاتف الاتصال: ${config.callPhone || 'عبر رسائل الصفحة'}\n\n📲 محادثة واتساب: ${config.whatsapp || 'عبر رسائل الصفحة'}\n\nتشرفنا بحضرتك ويسعدنا تواصلك معنا دائماً!`,
                 sendDm: true,
                 tokensUsed: 0
             };
@@ -2832,6 +2876,7 @@ const boosterService = rawBoosterService || {
     openAccountBrowser: async () => ({ success: false, message: 'فتح المتصفح يتم محلياً على جهاز الديسكتوب فقط.' }),
     loadAccounts: () => [],
     saveAccounts: () => false,
+    updateAccountGender: () => ({ success: false, message: 'تعديل الجنس يتم محلياً.' }),
     checkAccountSession: async () => ({ status: 'UNKNOWN', message: 'الفحص يتم محلياً عبر جهاز الديسكتوب.' }),
     checkAllAccountsHealth: async () => ({ success: false, message: 'الفحص يتم محلياً عبر جهاز الديسكتوب.' }),
     loadComments: () => [],
@@ -2864,6 +2909,16 @@ app.post('/api/booster/toggle-account', (req, res) => {
     try {
         const { accountId, enabled } = req.body;
         const result = boosterService.toggleAccount(accountId, enabled);
+        res.json(result);
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+});
+
+app.post('/api/booster/update-gender', (req, res) => {
+    try {
+        const { accountId, gender } = req.body;
+        const result = boosterService.updateAccountGender ? boosterService.updateAccountGender(accountId, gender) : { success: false, message: 'غير مدعوم' };
         res.json(result);
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
@@ -4069,6 +4124,11 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         postData.scheduledTime = new Date().toISOString();
         postData.publishedAt = new Date().toISOString();
         postData.publishResults = results;
+        if (results?.facebook?.post_id || results?.facebook?.id) {
+            const fbId = results.facebook.post_id || results.facebook.id;
+            const cleanId = String(fbId).includes('_') ? String(fbId).split('_')[1] : fbId;
+            postData.postUrl = `https://www.facebook.com/RaslansMarketing/posts/${cleanId}`;
+        }
         try {
             const allPosts = await getScheduledPosts();
             allPosts.push(postData);
@@ -5180,9 +5240,15 @@ if (!process.env.VERCEL) {
                     }
 
                     try {
-                        await executePublish(post);
+                        const results = await executePublish(post);
                         post.status = 'PUBLISHED';
                         post.publishedAt = now.toISOString();
+                        post.publishResults = results;
+                        if (results?.facebook?.post_id || results?.facebook?.id) {
+                            const fbId = results.facebook.post_id || results.facebook.id;
+                            const cleanId = String(fbId).includes('_') ? String(fbId).split('_')[1] : fbId;
+                            post.postUrl = `https://www.facebook.com/RaslansMarketing/posts/${cleanId}`;
+                        }
 
                         // إذا كان المنشور معداً للتكرار (Recurring Post)، يتم جدولة النسخة القادمة فورياً
                         if (post.isRecurring && post.repeatInterval && post.repeatInterval !== 'none') {
