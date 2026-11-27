@@ -16,6 +16,11 @@ console.error = (...args) => {
     try { origErr(...args); } catch (e) {}
     try { errStream.write(`[${new Date().toLocaleTimeString('ar-EG')}] ` + args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n'); } catch (e) {}
 };
+const origWarn = console.warn;
+console.warn = (...args) => {
+    try { origWarn(...args); } catch (e) {}
+    try { logStream.write(`[${new Date().toLocaleTimeString('ar-EG')}] ` + args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n'); } catch (e) {}
+};
 
 const POSTS_FILE = path.join(__dirname, 'scheduled_posts.json');
 const LOCK_FILE = path.join(__dirname, 'bot.lock');
@@ -257,7 +262,9 @@ async function pollTelegramCommands() {
                         try {
                             await syncPostsFromCloud();
                             const posts = JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8'));
-                            const validPosts = [...posts].filter(p => p.content && p.content.length > 20)
+                            const published = posts.filter(p => p.status === 'PUBLISHED' && p.content && p.content.length > 20);
+                            const pool = published.length > 0 ? published : posts.filter(p => p.content && p.content.length > 20);
+                            const validPosts = [...pool]
                                 .sort((a,b) => new Date(b.publishedAt || b.createdAt || 0) - new Date(a.publishedAt || a.createdAt || 0));
                             if (validPosts.length > 0) {
                                 const target = validPosts[0];
@@ -281,13 +288,19 @@ async function pollTelegramCommands() {
 
 // دالة مساعدة لاستخراج رابط فيسبوك الصحيح للمنشور
 function getValidPostUrl(post) {
-    if (post.postUrl && post.postUrl.startsWith('http') && !post.postUrl.includes('post_')) {
+    const rawIdSuffix = String(post.id || '').replace(/^post_/, '');
+    const fbPostId = post.publishResults?.facebook?.post_id || post.publishResults?.facebook?.id || post.publishResults?.facebook?.feed?.id;
+    if (fbPostId) {
+        const cleanId = String(fbPostId).includes('_') ? String(fbPostId).split('_')[1] : String(fbPostId);
+        if (/^\d+$/.test(cleanId)) {
+            return `https://www.facebook.com/RaslansMarketing/posts/${cleanId}`;
+        }
+    }
+    if (post.postUrl && post.postUrl.startsWith('http') && !post.postUrl.includes('post_') && (!rawIdSuffix || !post.postUrl.endsWith('/' + rawIdSuffix))) {
         return post.postUrl;
     }
-    const fbPostId = post.publishResults?.facebook?.post_id || post.publishResults?.facebook?.id || post.publishResults?.facebook?.feed?.id || post.id;
-    const cleanId = String(fbPostId).includes('_') ? String(fbPostId).split('_')[1] : fbPostId;
-    if (/^\d+$/.test(cleanId)) {
-        return `https://www.facebook.com/RaslansMarketing/posts/${cleanId}`;
+    if (/^\d+$/.test(rawIdSuffix)) {
+        return `https://www.facebook.com/RaslansMarketing/posts/${rawIdSuffix}`;
     }
     return post.postUrl || `https://www.facebook.com/RaslansMarketing/posts/122138622938889779`;
 }
@@ -295,7 +308,7 @@ function getValidPostUrl(post) {
 // 4. 🔄 مزامنة المنشورات من السيرفر السحابي (Supabase عبر API)
 async function syncPostsFromCloud() {
     try {
-        const res = await fetch('https://agent.raslans.net/api/scheduled?all=true', { timeout: 10000 });
+        const res = await fetch('https://agent.raslans.net/api/scheduled?all=true', { signal: AbortSignal.timeout(12000) });
         if (!res.ok) return;
         const cloudPosts = await res.json();
         if (!Array.isArray(cloudPosts) || cloudPosts.length === 0) return;
@@ -314,12 +327,16 @@ async function syncPostsFromCloud() {
             } else {
                 const current = localPosts[idx];
                 const wasShared = current.groups_auto_shared || cp.groups_auto_shared;
+                const resolvedUrl = (cp.publishResults?.facebook?.post_id || cp.publishResults?.facebook?.id)
+                    ? getValidPostUrl(cp)
+                    : (cp.postUrl || getValidPostUrl(cp) || current.postUrl);
                 localPosts[idx] = {
                     ...cp,
                     groups_auto_shared: wasShared,
                     groups_shared_at: current.groups_shared_at || cp.groups_shared_at,
                     groups_shared_count: current.groups_shared_count || cp.groups_shared_count,
-                    postUrl: cp.postUrl || current.postUrl || getValidPostUrl(cp)
+                    booster_auto_done: current.booster_auto_done || cp.booster_auto_done,
+                    postUrl: resolvedUrl
                 };
                 if (current.status !== cp.status || current.groups_auto_shared !== wasShared) {
                     updated = true;
@@ -337,7 +354,7 @@ async function syncPostsFromCloud() {
 // 5. ⏰ تحفيز الجدولة السحابية لنشر أي بوست حان وقته تلقائياً في السيرفر
 async function triggerCloudScheduler() {
     try {
-        const res = await fetch('https://agent.raslans.net/api/cron', { timeout: 15000 });
+        const res = await fetch('https://agent.raslans.net/api/cron', { signal: AbortSignal.timeout(20000) });
         const data = await res.json();
         if (data && data.publishedCount > 0) {
             console.log(`⏰ [Cloud Cron] تم نشر ${data.publishedCount} منشور مجدول في وقته تلقائياً!`);
@@ -374,6 +391,10 @@ async function checkAndSharePendingPosts() {
                 p.booster_auto_done = true;
                 p.groups_auto_shared = true;
                 return false;
+            }
+
+            if (p.groups_retry_after && now < new Date(p.groups_retry_after).getTime()) {
+                return !p.booster_auto_done;
             }
 
             return (!p.groups_auto_shared || !p.booster_auto_done);
@@ -427,13 +448,14 @@ async function checkAndSharePendingPosts() {
                     hook: postContent
                 });
 
-                if (result && result.success) {
+                if (result && (result.count > 0 || result.stoppedByUser || (targetPost.groups_retry_count || 0) >= 2)) {
                     targetPost.groups_auto_shared = true;
                     targetPost.groups_shared_at = new Date().toISOString();
-                    targetPost.groups_shared_count = result.count;
+                    targetPost.groups_shared_count = result.count || 0;
+                    delete targetPost.groups_retry_after;
                     if (result.stoppedByUser) targetPost.stopped_by_user = true;
                     fs.writeFileSync(POSTS_FILE, JSON.stringify(posts, null, 2), 'utf8');
-                    console.log(`✅ تم تحديث حالة المنشور بنجاح (تم النشر في الجروبات).`);
+                    console.log(`✅ تم تحديث حالة المنشور بنجاح (تم النشر في الجروبات: ${targetPost.groups_shared_count}).`);
 
                     // مزامنة حالة النشر في قاعدة بيانات Supabase أيضاً
                     if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -446,7 +468,7 @@ async function checkAndSharePendingPosts() {
                                     ...(dbRow.post_results || {}),
                                     groups_auto_shared: true,
                                     groups_shared_at: targetPost.groups_shared_at,
-                                    groups_shared_count: result.count,
+                                    groups_shared_count: targetPost.groups_shared_count,
                                     booster_auto_done: targetPost.booster_auto_done
                                 };
                                 await sb.from('scheduled_posts').update({ post_results: updatedPostResults }).eq('id', targetPost.id);
@@ -455,6 +477,11 @@ async function checkAndSharePendingPosts() {
                             console.warn('Could not sync group share to Supabase:', sbErr.message);
                         }
                     }
+                } else {
+                    targetPost.groups_retry_count = (targetPost.groups_retry_count || 0) + 1;
+                    targetPost.groups_retry_after = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+                    fs.writeFileSync(POSTS_FILE, JSON.stringify(posts, null, 2), 'utf8');
+                    console.warn(`⚠️ لم تنجح أي مشاركة في هذه المحاولة؛ ستتم إعادة المحاولة تلقائياً بعد 5 دقائق (${targetPost.groups_retry_count}/2).`);
                 }
             } else if (!isGroupSharingEnabled()) {
                 targetPost.groups_auto_shared = true;
