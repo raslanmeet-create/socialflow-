@@ -165,33 +165,6 @@ async function saveRotationState(state) {
     }
 }
 
-// 7. نشر مشاركة رسمية بهوية الصفحة عبر Meta Graph API
-async function publishPageShare(pageId, token, link, caption) {
-    try {
-        const postData = new URLSearchParams({
-            link: link,
-            message: `مشاركة مميزة لخدماتنا: ${caption.slice(0, 150)} 🍽️🚀\n\n${link}`,
-            access_token: token
-        });
-
-        const res = await fetch(`https://graph.facebook.com/v19.0/${pageId}/feed`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: postData.toString()
-        });
-
-        const data = await res.json();
-        if (data.id) {
-            console.log(`✅ تم نشر مشاركة الصفحة بنجاح عبر Meta Graph API! المعرف: ${data.id}`);
-            return { success: true, id: data.id };
-        } else {
-            console.warn('Page share API note:', JSON.stringify(data));
-        }
-    } catch (e) {
-        console.warn('Page share API error:', e.message);
-    }
-    return { success: false };
-}
 
 // 8. جلب إحصائيات المنشور الحية من فيسبوك
 async function fetchPostGraphStats(postId, token) {
@@ -226,12 +199,36 @@ async function shareToGroupByUrl(page, group, postUrl, caption) {
             return false;
         }
 
+        // إغلاق أي نوافذ منبثقة أو نافذة رمز PIN للماسنجر
+        await page.keyboard.press('Escape');
+        await sleep(500);
+        await page.evaluate(() => {
+            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+            for (const d of dialogs) {
+                if ((d.innerText || '').includes('رمز PIN') || (d.innerText || '').includes('PIN')) {
+                    const closeBtn = d.querySelector('div[aria-label="إغلاق"], div[aria-label="Close"], button');
+                    if (closeBtn) closeBtn.click();
+                }
+            }
+        });
+
+        // فحص زر الانضمام إلى المجموعة إذا لم تكن منضمة
+        await page.evaluate(() => {
+            const btns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'));
+            const joinBtn = btns.find(b => {
+                const t = (b.innerText || '').trim();
+                return t === 'انضمام إلى المجموعة' || t === 'Join group' || t === 'انضمام';
+            });
+            if (joinBtn) joinBtn.click();
+        });
+        await sleep(1500);
+
         // البحث عن زر/مربع النشر داخل الجروب ("اكتب شيئاً..." أو "Write something...")
         const boxClicked = await page.evaluate(() => {
             const spans = Array.from(document.querySelectorAll('span, div[role="button"]'));
             const writeBtn = spans.find(s => {
                 const t = (s.innerText || '').trim();
-                return t.includes('اكتب شيئاً') || t.includes('إنشاء منشور') || t.includes('Write something') || t.includes('Create a public post');
+                return (t.includes('اكتب') && !t.includes('تعليق')) || t.includes('إنشاء منشور') || t.includes('Write something') || t.includes('Create a public post');
             });
             if (writeBtn) {
                 const btn = writeBtn.closest('div[role="button"]') || writeBtn;
@@ -242,20 +239,44 @@ async function shareToGroupByUrl(page, group, postUrl, caption) {
         });
 
         if (boxClicked) {
-            await sleep(2500);
+            await sleep(3000);
+
+            // التركيز على حقل الكتابة داخل نافذة إنشاء المنشور
+            const focused = await page.evaluate(() => {
+                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                const comp = dialogs.find(d => (d.innerText || '').includes('إنشاء منشور') || (d.innerText || '').includes('Create post'));
+                if (!comp) return false;
+                const editable = comp.querySelector('div[contenteditable="true"], div[role="textbox"], p[data-lexical-text]');
+                if (editable) {
+                    editable.focus();
+                    return true;
+                }
+                const placeholder = Array.from(comp.querySelectorAll('span, div')).find(el => {
+                    const t = (el.innerText || '').trim();
+                    return (t.includes('إنشاء منشور عام') || t.includes('Create a public post')) && el.children.length === 0;
+                });
+                if (placeholder) {
+                    placeholder.click();
+                    return true;
+                }
+                return false;
+            });
 
             // كتابة كابشن المنشور ورابط البوست
             const postText = `${caption.slice(0, 180)}\n\nتفاصيل المنشور:\n${postUrl}`;
             await page.keyboard.type(postText, { delay: 25 });
-            await sleep(2000);
+            await sleep(2500);
 
             // الضغط على زر "نشر" (Post)
             const postClicked = await page.evaluate(() => {
-                const btns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"], button'));
+                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                const comp = dialogs.find(d => (d.innerText || '').includes('إنشاء منشور') || (d.innerText || '').includes('Create post')) || document;
+                const btns = Array.from(comp.querySelectorAll('div[role="button"], span[role="button"], button'));
                 const submitBtn = btns.find(b => {
                     const aria = (b.getAttribute('aria-label') || '').trim();
                     const txt = (b.innerText || '').trim();
-                    return aria === 'نشر' || txt === 'نشر' || aria === 'Post' || txt === 'Post';
+                    const disabled = b.getAttribute('aria-disabled') === 'true';
+                    return !disabled && (aria === 'نشر' || txt === 'نشر' || aria === 'Post' || txt === 'Post');
                 });
                 if (submitBtn) {
                     submitBtn.click();
@@ -270,7 +291,7 @@ async function shareToGroupByUrl(page, group, postUrl, caption) {
                 return true;
             }
         } else {
-            console.log(`ℹ️ لم يتم العثور على صندوق النشر المباشر، جاري المشاركة عبر نافذة المنشور الأصلية...`);
+            console.log(`ℹ️ لم يتم العثور على صندوق النشر في مجموعة [${groupName}].`);
         }
     } catch (err) {
         console.warn(`خطأ أثناء النشر في المجموعة ${groupName}:`, err.message);
@@ -321,25 +342,9 @@ async function runCloudWorker() {
     console.log(`📌 المنشور المستهدف: ${targetPostUrl}`);
 
     // =========================================================================
-    // المرحلة 1: مشاركة الصفحة الرسمية عبر Meta Graph API
+    // النشر والمشاركة في المجموعات العامة المحددة بالـ IDs بدون تكرار
     // =========================================================================
-    let pageShareSuccess = false;
-    let pageShareId = null;
-
-    if (pageAccessToken && pageId) {
-        console.log('\n--- [المرحلة 1: مشاركة الصفحة الرسمية عبر Meta API] ---');
-        const pShare = await publishPageShare(pageId, pageAccessToken, targetPostUrl, targetCaption);
-        if (pShare.success) {
-            pageShareSuccess = true;
-            pageShareId = pShare.id;
-            await sendTelegram(`📢 <b>تمت مشاركة المنشور بنجاح بهوية الصفحة التجارية:</b>\n🏢 <code>Raslans Marketing</code>\n🔗 رابط المنشور: <a href="${targetPostUrl}">عرض المنشور الأصلي</a>`);
-        }
-    }
-
-    // =========================================================================
-    // المرحلة 2: النشر في المجموعات العامة المحددة بالـ IDs بدون تكرار
-    // =========================================================================
-    console.log('\n--- [المرحلة 2: النشر في المجموعات العامة بالـ IDs] ---');
+    console.log('\n--- [مشاركة المنشور في المجموعات العامة بالـ IDs] ---');
     let shareSuccessCount = 0;
     const sharedGroupsReport = [];
 
@@ -438,9 +443,9 @@ async function runCloudWorker() {
         ? `\n📋 <b>المجموعات التي تم النشر فيها:</b>\n` + sharedGroupsReport.map(g => `• ${g}`).join('\n')
         : '';
 
-    const finalMsg = `🎉 <b>اكتمل تشغيل نظام مشاركة الصفحة التجارية في المجموعات بنجاح 100%!</b>\n\n` +
+    const finalMsg = `🎉 <b>اكتمل تشغيل نظام مشاركة المنشور في المجموعات بنجاح 100%!</b>\n\n` +
         `📢 <b>المنشور المستهدف:</b> <a href="${targetPostUrl}">رابط المنشور على فيسبوك</a>\n` +
-        `🏢 <b>مشاركة الصفحة الرسمية:</b> ${pageShareSuccess ? '✅ تم نشرها رسمياً عبر Meta API' : 'ℹ️ متصل'}\n` +
+        `🏢 <b>الصفحة التجارية:</b> <code>Raslans Marketing</code>\n` +
         `👥 <b>المشاركات في المجموعات العامة:</b> (${shareSuccessCount} مجموعات من الدفعة الحالية)\n` +
         `🔄 <b>حالة الدورة السحابية:</b> الدورة رقم (${rotationState.cycle})\n` +
         `🎯 <b>إجمالي المجموعات المغطاة:</b> (${rotationState.cycle_used_groups.length}/${allTargetGroups.length} مجموعة)\n` +
