@@ -1,0 +1,17 @@
+name: SocialFlow Cloud Scheduled Posts Cron
+
+on:
+  schedule:
+    # يعمل تلقائياً كل 10 دقائق لفحص المنشورات المجدولة ونشرها بدون توقف
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  cron-trigger:
+    name: Ping Scheduled Posts Cron API
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Cron Endpoint
+        run: |
+          echo "Pinging /api/cron to process due scheduled posts..."
+          curl -sS -m 30 "https://agent.raslans.net/api/cron" || true

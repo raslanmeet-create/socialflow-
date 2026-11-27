@@ -5,6 +5,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/cron/keep-alive",
       "schedule": "0 10 * * *"
     }
