@@ -2235,11 +2235,42 @@ app.post('/api/telegram/webhook', async (req, res) => {
         };
 
         if (callbackData === 'share_now' || userText === '/share' || userText === 'نشر') {
-            await sendTg('⏳ <b>جاري إطلاق السيرفر السحابي (GitHub Actions)...</b>\nسيتم النشر في المجموعات وموافقتك بالتقارير فوراً!');
+            await sendTg('⏳ <b>جاري إطلاق السيرفر السحابي (GitHub Actions)...</b>\nسيتم نشر المنشور بهوية الصفحة في المجموعات وموافقتك بالتقارير فوراً!');
             await triggerCloudWorker('share');
-        } else if (callbackData === 'boost_now' || userText === '/boost' || userText === 'تفاعل') {
-            await sendTg('⏳ <b>جاري تشغيل تفاعل الحسابات المعززة عبر Groq AI...</b>');
-            await triggerCloudWorker('boost');
+        } else if (userText.startsWith('/addgroup') || userText.startsWith('اضف جروب')) {
+            const raw = userText.replace('/addgroup', '').replace('اضف جروب', '').trim();
+            const idMatch = raw.match(/groups\/([0-9]+)/) || raw.match(/([0-9]{8,})/);
+            const gId = idMatch ? idMatch[1] : raw;
+            if (!gId) {
+                await sendTg('⚠️ <b>يرجى إرسال ID الجروب أو الرابط:</b>\nمثال: <code>/addgroup 738640379816934</code>\nأو رابط: <code>/addgroup https://www.facebook.com/groups/738640379816934/</code>');
+            } else {
+                let groupsList = [];
+                try {
+                    const { data } = await supabaseAdmin.storage.from('bot_sessions').download('target_groups.json');
+                    if (data) groupsList = JSON.parse(await data.text());
+                } catch(e) {}
+
+                if (!groupsList.some(g => String(g.id) === String(gId))) {
+                    groupsList.push({ id: gId, name: `جروب ${gId}`, url: `https://www.facebook.com/groups/${gId}/`, members: 'مجموعة عامة' });
+                    await supabaseAdmin.storage.from('bot_sessions').upload('target_groups.json', Buffer.from(JSON.stringify(groupsList, null, 2)), {
+                        contentType: 'application/json',
+                        upsert: true
+                    });
+                    await sendTg(`✅ <b>تمت إضافة المجموعة بنجاح!</b>\n🆔 المعرف: <code>${gId}</code>\n📊 إجمالي المجموعات المحفوظة: (<b>${groupsList.length}</b> مجموعات)`);
+                } else {
+                    await sendTg(`ℹ️ المجموعة <code>${gId}</code> مضافة بالفعل في قائمة السيرفر السحابي.`);
+                }
+            }
+        } else if (callbackData === 'list_groups' || userText === '/groups' || userText === 'الجروبات') {
+            let groupsList = [];
+            try {
+                const { data } = await supabaseAdmin.storage.from('bot_sessions').download('target_groups.json');
+                if (data) groupsList = JSON.parse(await data.text());
+            } catch(e) {}
+            const listText = groupsList.length > 0 
+                ? groupsList.map((g, idx) => `[${idx + 1}] <code>${g.id}</code> - ${g.name}`).slice(0, 15).join('\n')
+                : 'لا توجد مجموعات محفوظة حالياً.';
+            await sendTg(`📋 <b>المجموعات العامة المحفوظة بالسحاب (${groupsList.length}):</b>\n\n${listText}\n\n💡 لإضافة جروب جديد، أرسل:\n<code>/addgroup ID_OR_LINK</code>`);
         } else if (callbackData === 'check_status' || userText === '/status' || userText === 'الحالة') {
             let rotCycle = 1, usedCount = 0;
             if (supabaseAdmin) {
@@ -2252,21 +2283,22 @@ app.post('/api/telegram/webhook', async (req, res) => {
                     }
                 } catch(e) {}
             }
-            await sendTg(`📊 <b>حالة الدورة السحابية الحالية:</b>\n` +
+            await sendTg(`📊 <b>حالة دورة المجموعات الحالية:</b>\n` +
                 `🔄 <b>رقم الدورة:</b> (${rotCycle})\n` +
-                `🎯 <b>المجموعات المكتملة:</b> (${usedCount})\n` +
+                `🎯 <b>المجموعات المنشور فيها:</b> (${usedCount})\n` +
                 `☁️ <b>حالة السيرفر:</b> متصل ويعمل 24/7 بسحاب GitHub و Supabase.`);
         } else if (userText === '/start' || userText === '/help' || userText.includes('مرحبا')) {
             const keyboard = {
                 inline_keyboard: [
-                    [{ text: '📢 نشر البوست المجدول الآن', callback_data: 'share_now' }],
-                    [{ text: '🔥 تعزيز المنشور الأخير بالحسابات', callback_data: 'boost_now' }],
+                    [{ text: '📢 نشر ومشاركة البوست في المجموعات', callback_data: 'share_now' }],
+                    [{ text: '📋 استعراض الجروبات المستهدفة', callback_data: 'list_groups' }],
                     [{ text: '📊 فحص حالة دورة المجموعات', callback_data: 'check_status' }]
                 ]
             };
             await sendTg('👋 <b>أهلاً بك في غرفة تحكم SocialFlow السحابية!</b>\n' +
-                'النظام يعمل الآن في السحاب 24/7 بدون الحاجة لفتح اللابتوب.\n\n' +
-                'اختر أحد الأوامر السريعة أدناه للتحكم اللحظي:', keyboard);
+                'نظام مشاركة الصفحة التجارية في المجموعات العامة بالـ IDs يعمل في السحاب 24/7.\n\n' +
+                '💡 لإضافة جروب عام جديد، أرسل:\n<code>/addgroup ID_الجروب</code>\n\n' +
+                'اختر أحد الأزرار السريعة أدناه للتحكم اللحظي:', keyboard);
         }
     } catch (err) {
         console.error('Error in /api/telegram/webhook:', err);

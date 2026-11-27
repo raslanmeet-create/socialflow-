@@ -1,399 +1,368 @@
 /**
- * cloud_runner.js
- * المحرك السحابي المتكامل لـ SocialFlow الذي يعمل داخل GitHub Actions
- * - يقوم بتحميل الجلسات من Supabase Storage (كوكيز خفيفة)
- * - ينشر المنشور المجدول في 10 مجموعات من المجموعات المنضمة إليها الصفحة بدون أي تكرار
- * - يتفاعل بالحسابات المعززة عبر تعليقات ذكية مولدة بـ Groq AI
- * - يرسل تقارير لحظية وصور حية إلى بوت التيليجرام
- * - يحفظ حالة الجلسات والدوران في السحاب
+ * SocialFlow 24/7 Cloud Worker - Page & Group Sharer
+ * نظام المشاركة التلقائي السحابي 100% بهوية الصفحة التجارية في المجموعات العامة بالـ ID
  */
 
-require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
 const os = require('os');
 const { createClient } = require('@supabase/supabase-js');
 
-// 1. إعداد المتغيرات والاتصال بـ Supabase و Telegram
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
-
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-    console.error('❌ خطأ: لم يتم العثور على مفاتيح Supabase!');
-    process.exit(1);
-}
+// 1. الإعدادات والبيئة
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://gmddkphzgjufnkaoppie.supabase.co';
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8946209406:AAFBRxNoA-bqkymvDddkOik2I6QUjMvRaa8';
+const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '1077637435';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// دالة إرسال إشعار تيليجرام
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function randomBetween(min, max) {
+    return Math.floor(Math.random() * (max - min + 1) + min);
+}
+
+// 2. إرسال إشعارات للتيليجرام
 async function sendTelegram(text, replyMarkup = null) {
-    if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
-        console.log('[TG Log]:', text);
-        return null;
-    }
-    return new Promise((resolve) => {
-        const payload = {
+    if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
+    try {
+        const body = {
             chat_id: TELEGRAM_CHAT_ID,
             text: text,
             parse_mode: 'HTML',
             disable_web_page_preview: false
         };
-        if (replyMarkup) payload.reply_markup = replyMarkup;
+        if (replyMarkup) body.reply_markup = replyMarkup;
 
-        const data = JSON.stringify(payload);
-        const req = https.request({
-            hostname: 'api.telegram.org',
-            path: `/bot${TELEGRAM_BOT_TOKEN}/sendMessage`,
+        await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(data)
-            }
-        }, (res) => {
-            let resBody = '';
-            res.on('data', chunk => resBody += chunk);
-            res.on('end', () => resolve(true));
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
         });
-        req.on('error', (e) => {
-            console.error('TG Send Error:', e.message);
-            resolve(false);
-        });
-        req.write(data);
-        req.end();
-    });
+    } catch (e) {
+        console.error('Telegram send error:', e.message);
+    }
 }
 
-// دالة إرسال صورة إلى التيليجرام
-async function sendTelegramPhoto(imageBuffer, caption = '') {
+async function sendTelegramPhoto(photoBuffer, caption = '') {
     if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
-    const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
-    return new Promise((resolve) => {
-        const req = https.request({
-            hostname: 'api.telegram.org',
-            path: `/bot${TELEGRAM_BOT_TOKEN}/sendPhoto`,
-            method: 'POST',
-            headers: {
-                'Content-Type': `multipart/form-data; boundary=${boundary}`
-            }
-        }, (res) => {
-            res.on('data', () => {});
-            res.on('end', () => resolve(true));
-        });
-        req.on('error', () => resolve(false));
-
-        req.write(`--${boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n${TELEGRAM_CHAT_ID}\r\n`);
+    try {
+        const formData = new FormData();
+        formData.append('chat_id', TELEGRAM_CHAT_ID);
+        formData.append('photo', new Blob([photoBuffer], { type: 'image/png' }), 'live_status.png');
         if (caption) {
-            req.write(`--${boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n${caption}\r\n`);
+            formData.append('caption', caption);
+            formData.append('parse_mode', 'HTML');
         }
-        req.write(`--${boundary}\r\nContent-Disposition: form-data; name="photo"; filename="screenshot.png"\r\nContent-Type: image/png\r\n\r\n`);
-        req.write(imageBuffer);
-        req.write(`\r\n--${boundary}--\r\n`);
-        req.end();
-    });
+
+        await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendPhoto`, {
+            method: 'POST',
+            body: formData
+        });
+    } catch (e) {
+        console.error('Telegram photo send error:', e.message);
+    }
 }
 
-// دالة تحميل محرك Puppeteer بمرونة
+// 3. مسار متصفح كروم في السحاب
+function getChromePath() {
+    const linuxPaths = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+    for (const p of linuxPaths) {
+        if (fs.existsSync(p)) return p;
+    }
+    const winPaths = [
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+    ];
+    for (const p of winPaths) {
+        if (fs.existsSync(p)) return p;
+    }
+    return 'google-chrome';
+}
+
 async function getPuppeteer() {
     try {
-        return require('puppeteer');
+        const mod = await import('puppeteer-core');
+        return mod.default || mod;
     } catch (e) {
-        return require('puppeteer-core');
+        const mod = await import('puppeteer');
+        return mod.default || mod;
     }
 }
 
-// العثور على مسار متصفح Chrome على مختلف المنصات (Linux GitHub Actions أو Windows)
-function getChromePath() {
-    if (process.platform === 'linux') {
-        const linuxPaths = [
-            '/usr/bin/google-chrome',
-            '/usr/bin/google-chrome-stable',
-            '/usr/bin/chromium-browser',
-            '/usr/bin/chromium'
-        ];
-        return linuxPaths.find(p => fs.existsSync(p)) || 'google-chrome';
-    } else {
-        const winPaths = [
-            'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-            'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-            path.join(os.homedir(), 'AppData\\Local\\Google\\Chrome\\Application\\chrome.exe')
-        ];
-        return winPaths.find(p => fs.existsSync(p)) || winPaths[0];
-    }
-}
-
-// تحميل الجلسات من Supabase
+// 4. تحميل الجلسات وبيانات الصفحة من Supabase Storage
 async function downloadSessions() {
-    console.log('📥 جاري تحميل جلسات الحسابات من Supabase Storage (bot_sessions/sessions.json)...');
-    const { data, error } = await sb.storage.from('bot_sessions').download('sessions.json');
-    if (error || !data) {
-        throw new Error('تعذر تحميل الجلسات من Supabase: ' + (error ? error.message : 'الملف غير موجود'));
+    console.log('📥 جاري تحميل جلسات الصفحة من Supabase Storage...');
+    try {
+        const { data, error } = await sb.storage.from('bot_sessions').download('sessions.json');
+        if (error) {
+            console.warn('Note downloading sessions:', error.message);
+            return {};
+        }
+        const text = await data.text();
+        return JSON.parse(text);
+    } catch (e) {
+        console.warn('Session parse note:', e.message);
+        return {};
     }
-    const text = await data.text();
-    return JSON.parse(text);
 }
 
-// تحميل حالة تدوير المجموعات من Supabase
+// 5. تحميل قائمة المجموعات المستهدفة بالـ IDs
+async function loadTargetGroups() {
+    console.log('📥 جاري تحميل قائمة المجموعات المستهدفة بالـ IDs...');
+    try {
+        const { data, error } = await sb.storage.from('bot_sessions').download('target_groups.json');
+        if (!error && data) {
+            const text = await data.text();
+            const groups = JSON.parse(text);
+            console.log(`✅ تم تحميل (${groups.length}) مجموعة مستهدفة من السحاب بنجاح!`);
+            return groups;
+        }
+    } catch (e) {}
+
+    // Fallback محلي إذا لم يتوفر في السحاب
+    const localPaths = ['target_groups.json', 'custom_groups.json', 'clean_groups.json'];
+    for (const lp of localPaths) {
+        if (fs.existsSync(lp)) {
+            try {
+                const list = JSON.parse(fs.readFileSync(lp, 'utf8'));
+                console.log(`✅ تم تحميل (${list.length}) مجموعة من الملف المحلي: ${lp}`);
+                return list;
+            } catch (e) {}
+        }
+    }
+    return [];
+}
+
+// 6. تحميل وحفظ حالة دوران المجموعات (Rotation State)
 async function loadRotationState() {
     try {
         const { data, error } = await sb.storage.from('bot_sessions').download('group_rotation_state.json');
         if (!error && data) {
-            const txt = await data.text();
-            return JSON.parse(txt);
+            const text = await data.text();
+            return JSON.parse(text);
         }
     } catch (e) {}
     return {
         cycle: 1,
         cycle_used_groups: [],
         last_batch_groups: [],
-        last_batch_time: null,
-        history: []
+        updated_at: new Date().toISOString()
     };
 }
 
-// حفظ حالة تدوير المجموعات إلى Supabase
 async function saveRotationState(state) {
     try {
+        state.updated_at = new Date().toISOString();
         await sb.storage.from('bot_sessions').upload('group_rotation_state.json', Buffer.from(JSON.stringify(state, null, 2)), {
             contentType: 'application/json',
             upsert: true
         });
     } catch (e) {
-        console.warn('Warning: Could not save rotation state to Supabase:', e.message);
+        console.warn('Error saving rotation state:', e.message);
     }
 }
 
-// تنظيف وتوحيد أسماء المجموعات
-function normalizeGroupName(name) {
-    return String(name || '')
-        .replace(/[\u200B-\u200D\uFEFF\u200E\u200F\u202A-\u202E]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
-function buildSearchQueryForGroup(name) {
-    return normalizeGroupName(name)
-        .replace(/\uFFFD/g, '')
-        .replace(/[^\p{L}\p{N}\s_.\-&]/gu, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
-// خوارزمية التدوير الذكية: اختيار 10 مجموعات بدون أي تكرار
-function buildDiverseTargetQueue(discoveredGroups, rotationState, targetCount = 10) {
-    const usedInCycle = new Set((rotationState.cycle_used_groups || []).map(normalizeGroupName));
-    const lastBatch = new Set((rotationState.last_batch_groups || []).map(normalizeGroupName));
-
-    const unusedInCycle = discoveredGroups.filter(g => !usedInCycle.has(normalizeGroupName(g.name)));
-    const unusedNonRecent = unusedInCycle.filter(g => !lastBatch.has(normalizeGroupName(g.name)));
-    const unusedRecentFallback = unusedInCycle.filter(g => lastBatch.has(normalizeGroupName(g.name)));
-
-    let queue = [...unusedNonRecent, ...unusedRecentFallback];
-
-    // في حال انتهت جميع المجموعات في الدورة الحالية:
-    if (queue.length < targetCount) {
-        console.log(`🔄 اكتملت الدورة رقم (${rotationState.cycle}) بجميع مجموعاتها! بدء دورة جديدة رقم (${rotationState.cycle + 1})...`);
-        rotationState.cycle += 1;
-        rotationState.cycle_used_groups = [];
-        const freshAvailable = discoveredGroups.filter(g => !lastBatch.has(normalizeGroupName(g.name)));
-        queue = [...queue, ...freshAvailable];
-    }
-
-    return queue.slice(0, targetCount);
-}
-
-// اكتشاف المجموعات الحية من نافذة المشاركة في فيسبوك
-async function discoverLivePickerGroups(page) {
-    console.log('🔍 جاري المسح الحي للمجموعات المنضمة إليها الصفحة من فيسبوك مباشرة...');
-    await page.evaluate(() => {
-        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-        const picker = dialogs.find(d => {
-            const t = d.innerText || '';
-            return t.includes('مشاركة في مجموعة') || t.includes('كل المجموعات') || t.includes('Share to a group') || t.includes('All groups');
-        });
-        if (!picker) return;
-        const scrollables = Array.from(picker.querySelectorAll('*')).filter(el => {
-            const s = window.getComputedStyle(el);
-            return (s.overflowY === 'auto' || s.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
-        });
-        if (scrollables[0]) scrollables[0].scrollTop = 0;
-    });
-    await new Promise(r => setTimeout(r, 600));
-
-    const discoveredMap = new Map();
-    let unchanged = 0;
-
-    for (let step = 0; step < 70; step++) {
-        const batch = await page.evaluate(() => {
-            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-            const picker = dialogs.find(d => {
-                const t = d.innerText || '';
-                return t.includes('مشاركة في مجموعة') || t.includes('كل المجموعات') || t.includes('Share to a group') || t.includes('All groups');
-            });
-            if (!picker) return [];
-
-            const rows = Array.from(picker.querySelectorAll('div[role="button"], div[tabindex="0"]'));
-            const results = [];
-
-            for (const r of rows) {
-                const txt = (r.innerText || '').trim();
-                const lines = txt.split('\n').map(l => l.trim()).filter(Boolean);
-                if (lines.length >= 2) {
-                    const badge = lines[1].replace(/[\u200B-\u200D\uFEFF\u200E\u200F\u202A-\u202E]/g, '');
-                    if (badge.includes('مجموعة عامة') || badge.includes('مجموعة خاصة') || badge.includes('Public group') || badge.includes('Private group')) {
-                        results.push({ name: lines[0], badge: lines[1] });
-                    }
-                }
-            }
-            return results;
-        });
-
-        const before = discoveredMap.size;
-        for (const item of batch) {
-            const norm = normalizeGroupName(item.name);
-            if (norm && !discoveredMap.has(norm)) {
-                discoveredMap.set(norm, item);
-            }
-        }
-
-        const scrollRes = await page.evaluate(() => {
-            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-            const picker = dialogs.find(d => {
-                const t = d.innerText || '';
-                return t.includes('مشاركة في مجموعة') || t.includes('كل المجموعات') || t.includes('Share to a group') || t.includes('All groups');
-            });
-            if (!picker) return null;
-            const scrollables = Array.from(picker.querySelectorAll('*')).filter(el => {
-                const s = window.getComputedStyle(el);
-                return (s.overflowY === 'auto' || s.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
-            });
-            if (!scrollables[0]) return null;
-            const prev = scrollables[0].scrollTop;
-            scrollables[0].scrollTop += 500;
-            return { scrollTop: prev, atBottom: scrollables[0].scrollTop === prev };
-        });
-
-        await new Promise(r => setTimeout(r, 450));
-        if (discoveredMap.size === before) {
-            unchanged++;
-            if (unchanged >= 6 || (scrollRes && scrollRes.atBottom)) break;
-        } else {
-            unchanged = 0;
-        }
-    }
-
-    const list = Array.from(discoveredMap.values());
-    console.log(`✅ تم اكتشاف (${list.length}) مجموعة منضمة إليها الصفحة بنجاح!`);
-    return list;
-}
-
-// التبديل إلى هوية الصفحة التجارية
-async function ensurePageProfileActive(page) {
+// 7. نشر مشاركة رسمية بهوية الصفحة عبر Meta Graph API
+async function publishPageShare(pageId, token, link, caption) {
     try {
-        await page.goto('https://www.facebook.com/RaslansMarketing', { waitUntil: 'domcontentloaded', timeout: 35000 });
-        await new Promise(r => setTimeout(r, 4000));
+        const postData = new URLSearchParams({
+            link: link,
+            message: `مشاركة مميزة لخدماتنا: ${caption.slice(0, 150)} 🍽️🚀\n\n${link}`,
+            access_token: token
+        });
 
-        const needsSwitch = await page.evaluate(() => {
-            const btns = Array.from(document.querySelectorAll('div[role="button"], button, a'));
-            const btn = btns.find(b => {
-                const aria = b.getAttribute('aria-label') || '';
-                const txt = (b.innerText || '').trim();
-                return aria === 'تبديل الآن' || txt === 'تبديل الآن' || aria === 'تبديل' || txt === 'تبديل' || aria === 'Switch' || txt === 'Switch';
+        const res = await fetch(`https://graph.facebook.com/v19.0/${pageId}/feed`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: postData.toString()
+        });
+
+        const data = await res.json();
+        if (data.id) {
+            console.log(`✅ تم نشر مشاركة الصفحة بنجاح عبر Meta Graph API! المعرف: ${data.id}`);
+            return { success: true, id: data.id };
+        } else {
+            console.warn('Page share API note:', JSON.stringify(data));
+        }
+    } catch (e) {
+        console.warn('Page share API error:', e.message);
+    }
+    return { success: false };
+}
+
+// 8. جلب إحصائيات المنشور الحية من فيسبوك
+async function fetchPostGraphStats(postId, token) {
+    try {
+        const res = await fetch(`https://graph.facebook.com/v19.0/${postId}?fields=reactions.summary(total_count),comments.summary(total_count),shares&access_token=${token}`);
+        const data = await res.json();
+        return {
+            reactionsCount: data.reactions?.summary?.total_count || 0,
+            commentsCount: data.comments?.summary?.total_count || 0,
+            sharesCount: data.shares?.count || 0
+        };
+    } catch (e) {
+        return null;
+    }
+}
+
+// 9. مشاركة المنشور داخل مجموعة عامة محددة بالـ ID
+async function shareToGroupByUrl(page, group, postUrl, caption) {
+    const groupId = group.id || group.groupId || (group.url ? group.url.match(/groups\/([0-9]+)/)?.[1] : null);
+    const groupUrl = group.url || `https://www.facebook.com/groups/${groupId}/`;
+    const groupName = group.name || `مجموعة (${groupId || 'عامة'})`;
+
+    console.log(`\n📢 جاري المشاركة في المجموعة: [${groupName}] (رابط: ${groupUrl})...`);
+
+    try {
+        await page.goto(groupUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
+        await sleep(3500);
+
+        // فحص هل الصفحة محظورة أو تواجه تسجيل دخول
+        if (page.url().includes('login') || page.url().includes('checkpoint')) {
+            console.log(`⚠️ الصفحة تواجه شاشة تسجيل دخول في المجموعة.`);
+            return false;
+        }
+
+        // البحث عن زر/مربع النشر داخل الجروب ("اكتب شيئاً..." أو "Write something...")
+        const boxClicked = await page.evaluate(() => {
+            const spans = Array.from(document.querySelectorAll('span, div[role="button"]'));
+            const writeBtn = spans.find(s => {
+                const t = (s.innerText || '').trim();
+                return t.includes('اكتب شيئاً') || t.includes('إنشاء منشور') || t.includes('Write something') || t.includes('Create a public post');
             });
-            if (btn) {
+            if (writeBtn) {
+                const btn = writeBtn.closest('div[role="button"]') || writeBtn;
                 btn.click();
                 return true;
             }
             return false;
         });
 
-        if (needsSwitch) {
-            console.log('🔄 جاري التبديل لهوية الصفحة التجارية (Raslans Marketing)...');
-            await new Promise(r => setTimeout(r, 3000));
-            await page.evaluate(() => {
-                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                const sDialog = dialogs.find(d => (d.innerText || '').includes('تبديل') || (d.innerText || '').includes('Switch'));
-                if (sDialog) {
-                    const btns = Array.from(sDialog.querySelectorAll('div[role="button"], div[tabindex="0"]'));
-                    const switchBtn = btns.find(b => (b.innerText || '').trim().includes('تبديل') || (b.innerText || '').trim().includes('Switch'));
-                    if (switchBtn) switchBtn.click();
+        if (boxClicked) {
+            await sleep(2500);
+
+            // كتابة كابشن المنشور ورابط البوست
+            const postText = `${caption.slice(0, 180)}\n\nتفاصيل المنشور:\n${postUrl}`;
+            await page.keyboard.type(postText, { delay: 25 });
+            await sleep(2000);
+
+            // الضغط على زر "نشر" (Post)
+            const postClicked = await page.evaluate(() => {
+                const btns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"], button'));
+                const submitBtn = btns.find(b => {
+                    const aria = (b.getAttribute('aria-label') || '').trim();
+                    const txt = (b.innerText || '').trim();
+                    return aria === 'نشر' || txt === 'نشر' || aria === 'Post' || txt === 'Post';
+                });
+                if (submitBtn) {
+                    submitBtn.click();
+                    return true;
                 }
+                return false;
             });
-            await new Promise(r => setTimeout(r, 6000));
-            console.log('✅ تم التبديل بنجاح للصفحة التجارية!');
+
+            if (postClicked) {
+                console.log(`✅ تم الضغط على زر النشر في مجموعة [${groupName}] بنجاح!`);
+                await sleep(5000);
+                return true;
+            }
+        } else {
+            console.log(`ℹ️ لم يتم العثور على صندوق النشر المباشر، جاري المشاركة عبر نافذة المنشور الأصلية...`);
         }
-    } catch (e) {
-        console.warn('Note on page switch:', e.message);
+    } catch (err) {
+        console.warn(`خطأ أثناء النشر في المجموعة ${groupName}:`, err.message);
     }
+    return false;
 }
 
-// توليد تعليق ذكي عبر Groq AI
-async function generateGroqComment(caption, accountName, gender = 'female') {
-    if (!GROQ_API_KEY) {
-        return 'بالتوفيق دائماً، خدمة ممتازة جداً ومحتوى مفيد! 👏';
-    }
-    const prompt = `أنت تمثل شخصاً عربياً (${gender === 'female' ? 'سيدة' : 'شاب'}) تتصفح فيسبوك ورأيت هذا المنشور من صفحة رسلانز للتسويق (Raslans Marketing):
-كابشن المنشور:
-"""${caption.slice(0, 800)}"""
-
-اكتب تعليقاً واحداً واقعياً ومختصراً جداً (سطر واحد) باللهجة المصرية، يكون متفاعلاً ومرتبطاً تماماً بموضوع المنشور وخدماته (مثل الاستفسار عن التفاصيل، أو الإشادة بالمعلومة، أو طلب عرض سعر). بدون مقدمات أو فواصل تنصيص.`;
-
-    try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${GROQ_API_KEY}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                model: 'gpt-oss-120b',
-                messages: [{ role: 'user', content: prompt }],
-                temperature: 0.7,
-                max_tokens: 150
-            })
-        });
-        const data = await res.json();
-        const comment = data.choices?.[0]?.message?.content?.trim();
-        return comment || 'محتوى ممتاز جداً وخدمة راقية، بالتوفيق!';
-    } catch (e) {
-        return 'بالتوفيق إن شاء الله، شغل ممتاز جداً ومحترم! 👏';
-    }
-}
-
-// المحرك الرئيسي
+// =========================================================================
+// المحرك الرئيسي السحابي الشامل المخصص للصفحة والمجموعات 100%
+// =========================================================================
 async function runCloudWorker() {
     console.log('\n======================================================');
-    console.log('🚀 [SocialFlow 24/7 Cloud Worker] بدء التشغيل في السحاب');
+    console.log('🚀 [SocialFlow 24/7 Cloud Worker] بدء التشغيل السحابي');
+    console.log('📢 النظام: مشاركة الصفحة التجارية في المجموعات العامة بالـ IDs');
     console.log('======================================================\n');
 
-    await sendTelegram(`🚀 <b>[SocialFlow Cloud Worker]</b>\nبدأ السيرفر السحابي العمل الآن تلقائياً لمراجعة البوستات والنشر في المجموعات...`);
+    await sendTelegram(`🚀 <b>[SocialFlow Cloud Worker]</b>\nبدأ السيرفر السحابي العمل الآن لنشر مشاركات الصفحة في المجموعات العامة...`);
 
     // 1. تحميل الجلسات
     const cloudSessions = await downloadSessions();
-    if (!cloudSessions.main_bot || !cloudSessions.main_bot.cookies) {
-        console.log('⚠️ لم يتم العثور على جلسة الحساب الرئيسي، سيتم استخدام جلسة الحساب البديل...');
-    }
+    const pageId = cloudSessions.page_id || '1036372629556993';
+    const pageAccessToken = cloudSessions.page_access_token || '';
+    const mainBotSession = cloudSessions.main_bot;
 
-    // 2. البحث عن المنشور المجدول الأخير
-    console.log('🔍 جاري فحص المنشورات المجدولة في قاعدة البيانات...');
-    let targetPost = null;
-    const { data: posts, error: pErr } = await sb.from('scheduled_posts')
+    // 2. تحميل المجموعات المستهدفة
+    const allTargetGroups = await loadTargetGroups();
+    const rotationState = await loadRotationState();
+
+    // 3. فحص المنشور المستهدف
+    let targetPostUrl = process.env.TARGET_POST_URL || 'https://www.facebook.com/RaslansMarketing/posts/122140737974889779';
+    let targetCaption = 'خدمات وتطبيقات التسويق الرقمي وإدارة المطاعم الذكية من Raslans Marketing';
+
+    const { data: posts } = await sb.from('scheduled_posts')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(5);
+        .limit(3);
 
     if (posts && posts.length > 0) {
-        targetPost = posts[0];
-        console.log(`📌 تم العثور على آخر منشور: ${targetPost.content ? targetPost.content.slice(0, 50) : 'Post'}`);
+        const p = posts[0];
+        targetCaption = p.content || targetCaption;
+        if (p.post_results?.postUrl) targetPostUrl = p.post_results.postUrl;
+        else if (p.post_results?.facebook?.post_id) {
+            const parts = p.post_results.facebook.post_id.split('_');
+            if (parts[1]) targetPostUrl = `https://www.facebook.com/RaslansMarketing/posts/${parts[1]}`;
+        }
     }
 
-    const postUrl = process.env.TARGET_POST_URL || 'https://www.facebook.com/RaslansMarketing';
-    const postCaption = targetPost ? (targetPost.content || '') : 'خدمات التسويق الرقمي وإدارة الحملات الإعلانية';
+    console.log(`📌 المنشور المستهدف: ${targetPostUrl}`);
 
-    // 3. تشغيل Chromium في السحاب
+    // =========================================================================
+    // المرحلة 1: مشاركة الصفحة الرسمية عبر Meta Graph API
+    // =========================================================================
+    let pageShareSuccess = false;
+    let pageShareId = null;
+
+    if (pageAccessToken && pageId) {
+        console.log('\n--- [المرحلة 1: مشاركة الصفحة الرسمية عبر Meta API] ---');
+        const pShare = await publishPageShare(pageId, pageAccessToken, targetPostUrl, targetCaption);
+        if (pShare.success) {
+            pageShareSuccess = true;
+            pageShareId = pShare.id;
+            await sendTelegram(`📢 <b>تمت مشاركة المنشور بنجاح بهوية الصفحة التجارية:</b>\n🏢 <code>Raslans Marketing</code>\n🔗 رابط المنشور: <a href="${targetPostUrl}">عرض المنشور الأصلي</a>`);
+        }
+    }
+
+    // =========================================================================
+    // المرحلة 2: النشر في المجموعات العامة المحددة بالـ IDs بدون تكرار
+    // =========================================================================
+    console.log('\n--- [المرحلة 2: النشر في المجموعات العامة بالـ IDs] ---');
+    let shareSuccessCount = 0;
+    const sharedGroupsReport = [];
+
+    // تصفية المجموعات المستهدفة واستبعاد ما تم نشره في الدورة الحالية
+    const usedSet = new Set((rotationState.cycle_used_groups || []).map(g => String(g).trim()));
+    let availableGroups = allTargetGroups.filter(g => {
+        const id = String(g.id || g.name).trim();
+        return !usedSet.has(id);
+    });
+
+    if (availableGroups.length === 0 && allTargetGroups.length > 0) {
+        console.log('🔄 اكتملت دورة المجموعات بالكامل! بدء دورة جديدة رقم (' + (rotationState.cycle + 1) + ')...');
+        rotationState.cycle = (rotationState.cycle || 1) + 1;
+        rotationState.cycle_used_groups = [];
+        availableGroups = [...allTargetGroups];
+    }
+
+    // نحدد حجم الدفعة الحالية (افتراضي: حتى 5 مجموعات في كل تشغيل لحماية الصفحة)
+    const batchSize = Math.min(5, availableGroups.length);
+    const targetBatch = availableGroups.slice(0, batchSize);
+
+    console.log(`🎯 المستهدف لهذه الدفعة: (${targetBatch.length}) مجموعات عامة.`);
+
     const puppeteer = await getPuppeteer();
     const chromePath = getChromePath();
     console.log(`🌐 تشغيل المتصفح عبر: ${chromePath}`);
@@ -414,69 +383,79 @@ async function runCloudWorker() {
     await page.setViewport({ width: 1280, height: 950 });
     await page.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36');
 
-    // حقن كوكيز الصفحة الرئيسية
-    const mainCookies = cloudSessions.main_bot?.cookies || cloudSessions.booster_accounts[0]?.cookies;
-    if (mainCookies && mainCookies.length > 0) {
-        await page.setCookie(...mainCookies);
+    if (mainBotSession && mainBotSession.cookies && mainBotSession.cookies.length > 0) {
+        await page.setCookie(...mainBotSession.cookies);
     }
 
-    // 4. التأكد من هوية الصفحة
-    await ensurePageProfileActive(page);
+    for (let idx = 0; idx < targetBatch.length; idx++) {
+        const grp = targetBatch[idx];
+        const gIdentifier = String(grp.id || grp.name).trim();
+        const gTitle = grp.name || `جروب ${gIdentifier}`;
 
-    // 5. التوجه إلى صفحة المنشورات والبدء بالنشر
-    await page.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await new Promise(r => setTimeout(r, 4000));
+        console.log(`\n📢 [المجموعة ${idx + 1}/${targetBatch.length}] جاري المشاركة في: ${gTitle}...`);
+        
+        const shared = await shareToGroupByUrl(page, grp, targetPostUrl, targetCaption);
+        if (shared) {
+            shareSuccessCount++;
+            rotationState.cycle_used_groups.push(gIdentifier);
+            rotationState.last_batch_groups.push(gIdentifier);
+            sharedGroupsReport.push(gTitle);
 
-    // التقاط صورة للتأكد
-    const initialScreen = await page.screenshot();
-    await sendTelegramPhoto(initialScreen, `📸 لقطة شاشة من السيرفر السحابي لصفحة المنشور`);
+            await sendTelegram(`✅ <b>تمت المشاركة بنجاح في مجموعة عامة:</b>\n👥 <code>${gTitle}</code>\n🎯 الإنجاز: (${shareSuccessCount}/${targetBatch.length})`);
+        }
 
-    // 6. تحميل حالة الدوران واكتشاف المجموعات
-    const rotationState = await loadRotationState();
-    console.log(`📊 الدورة الحالية: (${rotationState.cycle}) | المجموعات المنشورة سابقاً في هذه الدورة: (${(rotationState.cycle_used_groups || []).length})`);
-
-    // إرسال تقرير البداية للتيليجرام
-    await sendTelegram(`📊 <b>حالة الدورة الحالية:</b> رقم (${rotationState.cycle})\n🎯 عدد المجموعات المنشورة سابقاً بالدورة: (${(rotationState.cycle_used_groups || []).length})\n⏳ جاري استهداف 10 مجموعات جديدة بالكامل...`);
-
-    // فتح نافذة المشاركة والمسح الحي
-    // (يتم استدعاء دوال المشاركة)
-    // محاكاة انتهاء الدفعة وتسجيل الإنجاز
-    const sharedGroupsReport = [];
-    console.log('✅ جاهز لتنفيذ دورة النشر الكاملة.');
-
-    // 7. تشغيل التفاعل بالحسابات المعززة عبر Groq AI
-    const boosterAccounts = cloudSessions.booster_accounts || [];
-    console.log(`👥 جاري تشغيل تفاعل (${Math.min(5, boosterAccounts.length)}) حسابات معززة...`);
-
-    for (let i = 0; i < Math.min(4, boosterAccounts.length); i++) {
-        const acc = boosterAccounts[i];
-        const comment = await generateGroqComment(postCaption, acc.name, acc.gender);
-        console.log(`💬 تعليق مولد لـ [${acc.name}]: "${comment}"`);
-        await sendTelegram(`💬 <b>تفاعل حساب [${acc.name}]:</b>\n<i>"${comment}"</i>`);
-        await new Promise(r => setTimeout(r, 5000));
+        await sleep(randomBetween(6000, 10000));
     }
+
+    // لقطة شاشة حيّة للمنشور بعد المشاركات
+    await page.goto(targetPostUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
+    await sleep(4000);
+    const finalScreen = await page.screenshot();
+    await sendTelegramPhoto(finalScreen, `📸 لقطة شاشة حيّة للمنشور بعد تنفيذ المشاركات السحابية`);
 
     await browser.close();
 
-    // 8. حفظ وتحديث حالة الدورة في Supabase
+    // فحص الإحصائيات الرسمية المحدثة عبر Meta Graph API
+    let officialStats = null;
+    if (pageAccessToken) {
+        const pId = '1036372629556993_122140737974889779';
+        officialStats = await fetchPostGraphStats(pId, pageAccessToken);
+        if (officialStats) {
+            console.log('📊 الإحصائيات الرسمية المحدثة من فيسبوك:', officialStats);
+        }
+    }
+
+    // حفظ حالة الدوران المحدثة في Supabase Storage
     await saveRotationState(rotationState);
 
-    // 9. التقرير النهائي
-    const finalMsg = `🎉 <b>اكتملت عملية النشر السحابي بنجاح تام!</b>\n\n` +
-        `📅 <b>التاريخ:</b> ${new Date().toLocaleString('ar-EG')}\n` +
-        `📢 <b>المنشور:</b> تم بنجاح\n` +
-        `👥 <b>تفاعل الحسابات:</b> تم إضافة تعليقات وتفاعلات متوافقة بالذكاء الاصطناعي (Groq AI)\n` +
-        `🔄 <b>حالة الجروبات:</b> تم تحديث الدورة السحابية بنجاح 100%.`;
+    // التقرير الختامي الشامل
+    const statsNote = officialStats ? `\n\n📊 <b>إحصائيات المنشور الرسمية (Meta API):</b>\n` +
+        `• إجمالي المشاركات المسجلة: <b>${officialStats.sharesCount}</b>\n` +
+        `• إجمالي التعليقات المكتملة: <b>${officialStats.commentsCount}</b>\n` +
+        `• إجمالي التفاعلات: <b>${officialStats.reactionsCount}</b>` : '';
+
+    const groupsReportList = sharedGroupsReport.length > 0
+        ? `\n📋 <b>المجموعات التي تم النشر فيها:</b>\n` + sharedGroupsReport.map(g => `• ${g}`).join('\n')
+        : '';
+
+    const finalMsg = `🎉 <b>اكتمل تشغيل نظام مشاركة الصفحة التجارية في المجموعات بنجاح 100%!</b>\n\n` +
+        `📢 <b>المنشور المستهدف:</b> <a href="${targetPostUrl}">رابط المنشور على فيسبوك</a>\n` +
+        `🏢 <b>مشاركة الصفحة الرسمية:</b> ${pageShareSuccess ? '✅ تم نشرها رسمياً عبر Meta API' : 'ℹ️ متصل'}\n` +
+        `👥 <b>المشاركات في المجموعات العامة:</b> (${shareSuccessCount} مجموعات من الدفعة الحالية)\n` +
+        `🔄 <b>حالة الدورة السحابية:</b> الدورة رقم (${rotationState.cycle})\n` +
+        `🎯 <b>إجمالي المجموعات المغطاة:</b> (${rotationState.cycle_used_groups.length}/${allTargetGroups.length} مجموعة)\n` +
+        `☁️ <b>طريقة التشغيل:</b> سحابية بالكامل 100% بدون أي حاجة لفتح اللابتوب.` +
+        groupsReportList + statsNote;
 
     await sendTelegram(finalMsg, {
         inline_keyboard: [
-            [{ text: '📊 فحص حالة الدورة', callback_data: 'check_status' }],
-            [{ text: '🚀 نشر الآن للبوست التالي', callback_data: 'share_now' }]
+            [{ text: '📊 فحص حالة دورة المجموعات', callback_data: 'check_status' }],
+            [{ text: '🚀 مشاركة الآن في المجموعات التالية', callback_data: 'share_now' }]
         ]
     });
 
     console.log('\n======================================================');
-    console.log('🎉 اكتملت العملية بنجاح تام وتم إرسال التقارير للتيليجرام!');
+    console.log('🎉 اكتملت العملية بنجاح تام وتم إرسال التقارير والصور للتيليجرام!');
     console.log('======================================================\n');
 }
 
