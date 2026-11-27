@@ -151,10 +151,10 @@
             </button>
             <button type="button" class="nav-tab-btn" id="tabBtnTelegramGroups" data-tab="telegram-groups" onclick="switchTab('telegram-groups')">
                 <span class="tab-icon">📢</span>
-                <span class="tab-label">بوت التيليجرام ونشر الجروبات (AI Hunter)</span>
-                <span class="tab-badge" id="telegramGroupsBadge">6 جروبات</span>
+                <span class="tab-label">المشاركة السحابية في المجموعات (Page Group Sharer)</span>
+                <span class="tab-badge" id="telegramGroupsBadge">سحابي 100%</span>
             </button>
-            <button type="button" class="nav-tab-btn" id="tabBtnBooster" data-tab="booster" onclick="switchTab('booster')">
+            <button type="button" class="nav-tab-btn" id="tabBtnBooster" data-tab="booster" onclick="switchTab('booster')" style="display: none !important;">
                 <span class="tab-icon">🚀</span>
                 <span class="tab-label">معزز التفاعل بالحسابات (Booster)</span>
                 <span class="tab-badge" id="boosterBadgeAccounts">0 حساب</span>
@@ -1361,6 +1361,43 @@
                         </div>
 
                         <div class="tg-status-feedback" id="groupsStatusFeedback" style="display: none;"></div>
+
+                        <!-- صندوق إضافة المعرفات والروابط السريعة المباشرة بالسحاب -->
+                        <div class="tg-card" style="margin-top: 20px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.02); border-radius: 12px; padding: 18px;">
+                            <div class="tg-card-header" style="margin-bottom: 12px;">
+                                <div class="tg-card-title">
+                                    <span class="card-icon">⚡</span>
+                                    <div>
+                                        <h3 style="margin: 0; font-size: 1.15rem;">إضافة سريعة لمعرفات الجروبات العامة (Quick Group IDs)</h3>
+                                        <p style="margin: 4px 0 0; color: #94a3b8; font-size: 0.9rem;">يمكنك لصق معرف الجروب (ID) أو رابطه الكامل، أو لصق عدة معرفات دفعة واحدة للحفظ السحابي الفوري</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="tg-card-body">
+                                <div class="tg-form-group">
+                                    <label style="display: block; margin-bottom: 6px; font-weight: 600;">🆔 معرف أو رابط جروب مفرد:</label>
+                                    <div class="input-with-button-inline" style="display: flex; gap: 8px;">
+                                        <input type="text" id="inputQuickGroupId" class="settings-input" placeholder="مثال: 738640379816934 أو https://www.facebook.com/groups/738640379816934/" style="flex: 1;">
+                                        <button type="button" class="btn-primary-gradient" id="btnQuickAddGroup" style="padding: 10px 20px; white-space: nowrap;">
+                                            <span>➕ إضافة للجدول</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="tg-form-group" style="margin-top: 14px;">
+                                    <label style="display: block; margin-bottom: 6px; font-weight: 600;">📋 أو لصق قائمة معرفات / روابط متعددة دفعة واحدة (كل معرف أو رابط بسطر):</label>
+                                    <textarea id="textareaBulkGroupIds" class="settings-input" rows="3" placeholder="738640379816934&#10;1308688963444738&#10;https://www.facebook.com/groups/1838836736372488/" style="width: 100%; font-family: monospace;"></textarea>
+                                    <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
+                                        <button type="button" class="btn-tg-save" id="btnBulkAddGroups" style="padding: 10px 18px;">
+                                            <span>📥 إضافة الدفعة وحفظها بالسحابة</span>
+                                        </button>
+                                        <button type="button" class="btn-primary-gradient" id="btnTriggerCloudShareWeb" style="background: linear-gradient(135deg, #10b981, #059669); padding: 10px 18px;">
+                                            <span>🚀 إطلاق المشاركة السحابية الآن (GitHub Actions)</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div id="quickGroupFeedback" class="tg-status-feedback" style="display: none; margin-top: 12px;"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -4754,6 +4754,92 @@ if (btnSaveGroupsPool) {
     btnSaveGroupsPool.addEventListener('click', saveGroupsPoolUI);
 }
 
+// أزرار الإضافة السريعة وإطلاق السحابة لمجموعات فيسبوك
+const inputQuickGroupId = document.getElementById('inputQuickGroupId');
+const btnQuickAddGroup = document.getElementById('btnQuickAddGroup');
+const textareaBulkGroupIds = document.getElementById('textareaBulkGroupIds');
+const btnBulkAddGroups = document.getElementById('btnBulkAddGroups');
+const btnTriggerCloudShareWeb = document.getElementById('btnTriggerCloudShareWeb');
+const quickGroupFeedback = document.getElementById('quickGroupFeedback');
+
+if (btnQuickAddGroup && inputQuickGroupId) {
+    btnQuickAddGroup.addEventListener('click', () => {
+        const val = inputQuickGroupId.value.trim();
+        if (!val) return;
+        const idMatch = val.match(/groups\/([0-9]+)/) || val.match(/([0-9]{8,})/);
+        const gId = idMatch ? idMatch[1] : val.replace(/https?:\/\/.*facebook\.com\/groups\//, '').replace(/\/.*$/, '');
+        const currentList = collectGroupsFromTable();
+        const exists = currentList.some(g => String(g.id || g.url).includes(gId));
+        if (!exists) {
+            currentList.push({
+                name: `مجموعة ${gId}`,
+                url: `https://www.facebook.com/groups/${gId}/`,
+                role: 'general',
+                members: 'عامة'
+            });
+            renderTargetGroupsTable(currentList);
+            inputQuickGroupId.value = '';
+            showTgFeedback(quickGroupFeedback, `تمت إضافة المجموعة ${gId} إلى الجدول. اضغط "حفظ بالسحابة" للاعتماد.`, 'success');
+        } else {
+            showTgFeedback(quickGroupFeedback, `المجموعة ${gId} مضافة بالفعل بالجدول.`, 'info');
+        }
+    });
+}
+
+if (btnBulkAddGroups && textareaBulkGroupIds) {
+    btnBulkAddGroups.addEventListener('click', async () => {
+        const raw = textareaBulkGroupIds.value.trim();
+        if (!raw) return;
+        const lines = raw.split(/[\r\n,;]+/);
+        const currentList = collectGroupsFromTable();
+        let added = 0;
+        for (const line of lines) {
+            const item = line.trim();
+            if (!item) continue;
+            const idMatch = item.match(/groups\/([0-9]+)/) || item.match(/([0-9]{8,})/);
+            const gId = idMatch ? idMatch[1] : item.replace(/https?:\/\/.*facebook\.com\/groups\//, '').replace(/\/.*$/, '');
+            if (gId && !currentList.some(g => String(g.id || g.url).includes(gId))) {
+                currentList.push({
+                    name: `مجموعة ${gId}`,
+                    url: `https://www.facebook.com/groups/${gId}/`,
+                    role: 'general',
+                    members: 'عامة'
+                });
+                added++;
+            }
+        }
+        if (added > 0) {
+            renderTargetGroupsTable(currentList);
+            textareaBulkGroupIds.value = '';
+            await saveGroupsPoolUI();
+            showTgFeedback(quickGroupFeedback, `تمت إضافة (${added}) مجموعات وحفظها في السحابة بنجاح! 🚀`, 'success');
+        } else {
+            showTgFeedback(quickGroupFeedback, 'لم يتم العثور على مجموعات جديدة أو المعرفات مضافة مسبقاً.', 'info');
+        }
+    });
+}
+
+if (btnTriggerCloudShareWeb) {
+    btnTriggerCloudShareWeb.addEventListener('click', async () => {
+        try {
+            btnTriggerCloudShareWeb.disabled = true;
+            btnTriggerCloudShareWeb.innerHTML = '<span>⏳ جاري تشغيل السيرفر السحابي...</span>';
+            const res = await fetch('/api/cloud/trigger-share', { method: 'POST' });
+            const data = await res.json();
+            if (data.success) {
+                showTgFeedback(quickGroupFeedback, '✅ تم تشغيل السيرفر السحابي بنجاح! ستصلك التقارير ولقطة الشاشة الحية على التيليجرام فوراً 📢', 'success');
+            } else {
+                showTgFeedback(quickGroupFeedback, 'خطأ: ' + (data.message || 'فشل الاتصال'), 'error');
+            }
+        } catch (e) {
+            showTgFeedback(quickGroupFeedback, 'خطأ: ' + e.message, 'error');
+        } finally {
+            btnTriggerCloudShareWeb.disabled = false;
+            btnTriggerCloudShareWeb.innerHTML = '<span>🚀 إطلاق المشاركة السحابية الآن (GitHub Actions)</span>';
+        }
+    });
+}
+
 function toggleTgTokenVisibility() {
     if (!tgBotToken) return;
     if (tgBotToken.type === 'password') {

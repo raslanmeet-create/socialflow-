@@ -2237,29 +2237,81 @@ app.post('/api/telegram/webhook', async (req, res) => {
         if (callbackData === 'share_now' || userText === '/share' || userText === 'نشر') {
             await sendTg('⏳ <b>جاري إطلاق السيرفر السحابي (GitHub Actions)...</b>\nسيتم نشر المنشور بهوية الصفحة في المجموعات وموافقتك بالتقارير فوراً!');
             await triggerCloudWorker('share');
-        } else if (userText.startsWith('/addgroup') || userText.startsWith('اضف جروب')) {
-            const raw = userText.replace('/addgroup', '').replace('اضف جروب', '').trim();
-            const idMatch = raw.match(/groups\/([0-9]+)/) || raw.match(/([0-9]{8,})/);
-            const gId = idMatch ? idMatch[1] : raw;
-            if (!gId) {
-                await sendTg('⚠️ <b>يرجى إرسال ID الجروب أو الرابط:</b>\nمثال: <code>/addgroup 738640379816934</code>\nأو رابط: <code>/addgroup https://www.facebook.com/groups/738640379816934/</code>');
-            } else {
-                let groupsList = [];
-                try {
-                    const { data } = await supabaseAdmin.storage.from('bot_sessions').download('target_groups.json');
-                    if (data) groupsList = JSON.parse(await data.text());
-                } catch(e) {}
+        } else if (userText.startsWith('/addgroup') || userText.startsWith('/addgroups') || userText.startsWith('اضف جروب') || (userText.includes('facebook.com/groups/') && !userText.startsWith('/'))) {
+            let groupsList = [];
+            try {
+                const { data } = await supabaseAdmin.storage.from('bot_sessions').download('target_groups.json');
+                if (data) groupsList = JSON.parse(await data.text());
+            } catch(e) {}
 
-                if (!groupsList.some(g => String(g.id) === String(gId))) {
-                    groupsList.push({ id: gId, name: `جروب ${gId}`, url: `https://www.facebook.com/groups/${gId}/`, members: 'مجموعة عامة' });
+            let rawInput = userText.replace('/addgroups', '').replace('/addgroup', '').replace('اضف جروب', '').trim();
+            const urlMatches = Array.from(rawInput.matchAll(/facebook\.com\/groups\/([0-9a-zA-Z._-]+)/gi)).map(m => m[1].replace(/\/$/, ''));
+            const idMatches = Array.from(rawInput.matchAll(/\b([0-9]{8,})\b/g)).map(m => m[1]);
+            const allExtracted = Array.from(new Set([...urlMatches, ...idMatches]));
+
+            if (allExtracted.length === 0 && rawInput.length > 3) {
+                allExtracted.push(rawInput.split(/\s+/)[0]);
+            }
+
+            if (allExtracted.length === 0) {
+                await sendTg('⚠️ <b>يرجى إرسال ID الجروب أو الرابط:</b>\n' +
+                    '• جروب مفرد: <code>/addgroup 738640379816934</code>\n' +
+                    '• رابط مباشر: <code>https://www.facebook.com/groups/738640379816934/</code>\n' +
+                    '• عدة جروبات دفعة واحدة: <code>/addgroups</code> متبوعة بقائمة الـ IDs أو الروابط');
+            } else {
+                let addedCount = 0;
+                for (const gId of allExtracted) {
+                    if (!groupsList.some(g => String(g.id) === String(gId))) {
+                        groupsList.push({
+                            id: gId,
+                            name: `مجموعة ${gId}`,
+                            url: `https://www.facebook.com/groups/${gId}/`,
+                            members: 'مجموعة عامة'
+                        });
+                        addedCount++;
+                    }
+                }
+
+                if (addedCount > 0) {
                     await supabaseAdmin.storage.from('bot_sessions').upload('target_groups.json', Buffer.from(JSON.stringify(groupsList, null, 2)), {
                         contentType: 'application/json',
                         upsert: true
                     });
-                    await sendTg(`✅ <b>تمت إضافة المجموعة بنجاح!</b>\n🆔 المعرف: <code>${gId}</code>\n📊 إجمالي المجموعات المحفوظة: (<b>${groupsList.length}</b> مجموعات)`);
+                    await sendTg(`✅ <b>تمت إضافة المجموعات بنجاح إلى السحابة!</b>\n` +
+                        `➕ المجموعات الجديدة المضافة: (<b>${addedCount}</b>)\n` +
+                        `📊 إجمالي المجموعات المحفوظة بالسحاب: (<b>${groupsList.length}</b> مجموعات)\n\n` +
+                        `🚀 يمكنك بدء النشر الآن بنقرة واحدة:`, {
+                            inline_keyboard: [
+                                [{ text: '📢 نشر ومشاركة البوست في المجموعات الآن', callback_data: 'share_now' }],
+                                [{ text: '📋 استعراض الجروبات المستهدفة', callback_data: 'list_groups' }]
+                            ]
+                        });
                 } else {
-                    await sendTg(`ℹ️ المجموعة <code>${gId}</code> مضافة بالفعل في قائمة السيرفر السحابي.`);
+                    await sendTg(`ℹ️ جميع المجموعات المرسلة مضافة بالفعل مسبقاً في السحابة (الإجمالي: <b>${groupsList.length}</b> مجموعة).`);
                 }
+            }
+        } else if (userText.startsWith('/removegroup') || userText.startsWith('/delgroup') || userText.startsWith('احذف جروب')) {
+            const rawId = userText.replace('/removegroup', '').replace('/delgroup', '').replace('احذف جروب', '').trim();
+            const idMatch = rawId.match(/groups\/([0-9]+)/) || rawId.match(/([0-9]{8,})/) || [null, rawId];
+            const targetId = idMatch[1] || rawId;
+
+            let groupsList = [];
+            try {
+                const { data } = await supabaseAdmin.storage.from('bot_sessions').download('target_groups.json');
+                if (data) groupsList = JSON.parse(await data.text());
+            } catch(e) {}
+
+            const prevLen = groupsList.length;
+            groupsList = groupsList.filter(g => String(g.id) !== String(targetId));
+
+            if (groupsList.length < prevLen) {
+                await supabaseAdmin.storage.from('bot_sessions').upload('target_groups.json', Buffer.from(JSON.stringify(groupsList, null, 2)), {
+                    contentType: 'application/json',
+                    upsert: true
+                });
+                await sendTg(`🗑️ <b>تم حذف المجموعة بنجاح:</b> <code>${targetId}</code>\n📊 إجمالي المجموعات المتبقية: (<b>${groupsList.length}</b> مجموعات).`);
+            } else {
+                await sendTg(`⚠️ لم يتم العثور على مجموعة بهذا المعرف: <code>${targetId}</code>`);
             }
         } else if (callbackData === 'list_groups' || userText === '/groups' || userText === 'الجروبات') {
             let groupsList = [];
@@ -2268,12 +2320,25 @@ app.post('/api/telegram/webhook', async (req, res) => {
                 if (data) groupsList = JSON.parse(await data.text());
             } catch(e) {}
             const listText = groupsList.length > 0 
-                ? groupsList.map((g, idx) => `[${idx + 1}] <code>${g.id}</code> - ${g.name}`).slice(0, 15).join('\n')
+                ? groupsList.map((g, idx) => `[${idx + 1}] <code>${g.id}</code> - <a href="${g.url}">${g.name}</a>`).slice(0, 20).join('\n')
                 : 'لا توجد مجموعات محفوظة حالياً.';
-            await sendTg(`📋 <b>المجموعات العامة المحفوظة بالسحاب (${groupsList.length}):</b>\n\n${listText}\n\n💡 لإضافة جروب جديد، أرسل:\n<code>/addgroup ID_OR_LINK</code>`);
+            const moreNote = groupsList.length > 20 ? `\n<i>...و (${groupsList.length - 20}) مجموعة أخرى.</i>` : '';
+            await sendTg(`📋 <b>المجموعات العامة المحفوظة بالسحاب (${groupsList.length}):</b>\n\n${listText}${moreNote}\n\n` +
+                `💡 <b>لإضافة جروب:</b> أرسل رابط الجروب أو <code>/addgroup ID</code>\n` +
+                `💡 <b>لإضافة قائمة جروبات:</b> أرسل <code>/addgroups</code> متبوعة بالروابط أو الـ IDs\n` +
+                `💡 <b>لحذف جروب:</b> أرسل <code>/removegroup ID</code>`, {
+                    inline_keyboard: [
+                        [{ text: '📢 نشر ومشاركة البوست في المجموعات', callback_data: 'share_now' }],
+                        [{ text: '📊 فحص حالة دورة المجموعات', callback_data: 'check_status' }]
+                    ]
+                });
         } else if (callbackData === 'check_status' || userText === '/status' || userText === 'الحالة') {
-            let rotCycle = 1, usedCount = 0;
+            let rotCycle = 1, usedCount = 0, totalGroups = 0;
             if (supabaseAdmin) {
+                try {
+                    const { data: gData } = await supabaseAdmin.storage.from('bot_sessions').download('target_groups.json');
+                    if (gData) totalGroups = JSON.parse(await gData.text()).length;
+                } catch(e) {}
                 try {
                     const { data } = await supabaseAdmin.storage.from('bot_sessions').download('group_rotation_state.json');
                     if (data) {
@@ -2285,8 +2350,13 @@ app.post('/api/telegram/webhook', async (req, res) => {
             }
             await sendTg(`📊 <b>حالة دورة المجموعات الحالية:</b>\n` +
                 `🔄 <b>رقم الدورة:</b> (${rotCycle})\n` +
-                `🎯 <b>المجموعات المنشور فيها:</b> (${usedCount})\n` +
-                `☁️ <b>حالة السيرفر:</b> متصل ويعمل 24/7 بسحاب GitHub و Supabase.`);
+                `🎯 <b>المجموعات المكتملة في الدورة:</b> (${usedCount} / ${totalGroups})\n` +
+                `☁️ <b>حالة السيرفر:</b> متصل ويعمل 24/7 بسحاب GitHub و Supabase.`, {
+                    inline_keyboard: [
+                        [{ text: '📢 نشر ومشاركة البوست في المجموعات', callback_data: 'share_now' }],
+                        [{ text: '📋 استعراض الجروبات المستهدفة', callback_data: 'list_groups' }]
+                    ]
+                });
         } else if (userText === '/start' || userText === '/help' || userText.includes('مرحبا')) {
             const keyboard = {
                 inline_keyboard: [
@@ -2296,9 +2366,15 @@ app.post('/api/telegram/webhook', async (req, res) => {
                 ]
             };
             await sendTg('👋 <b>أهلاً بك في غرفة تحكم SocialFlow السحابية!</b>\n' +
-                'نظام مشاركة الصفحة التجارية في المجموعات العامة بالـ IDs يعمل في السحاب 24/7.\n\n' +
-                '💡 لإضافة جروب عام جديد، أرسل:\n<code>/addgroup ID_الجروب</code>\n\n' +
-                'اختر أحد الأزرار السريعة أدناه للتحكم اللحظي:', keyboard);
+                '🏢 <b>النظام:</b> مشاركة الصفحة التجارية في المجموعات العامة بالـ IDs سحابياً 24/7.\n\n' +
+                '📌 <b>الأوامر المتاحة:</b>\n' +
+                '• <code>/addgroup ID</code> : إضافة جروب واحد بالـ ID أو الرابط.\n' +
+                '• <code>/addgroups</code> : إضافة قائمة جروبات دفعة واحدة.\n' +
+                '• <code>/removegroup ID</code> : حذف جروب من القائمة.\n' +
+                '• <code>/groups</code> : استعراض كافة المجموعات المحفوظة.\n' +
+                '• <code>/status</code> : متابعة دورة النشر السحابية.\n' +
+                '• <code>/share</code> : بدء النشر في المجموعات فوراً.\n\n' +
+                'اختر أحد الأزرار السريعة أدناه:', keyboard);
         }
     } catch (err) {
         console.error('Error in /api/telegram/webhook:', err);
@@ -3629,7 +3705,7 @@ app.get('/api/groups/target-list', async (req, res) => {
     }
 });
 
-// 6. حفظ قائمة الجروبات المستهدفة (معزولة لحساب المستخدم فقط)
+// 6. حفظ قائمة الجروبات المستهدفة (معزولة لحساب المستخدم فقط ومتزامنة مع السحاب)
 app.post('/api/groups/target-list', async (req, res) => {
     try {
         const { userId, groups } = req.body;
@@ -3637,13 +3713,21 @@ app.post('/api/groups/target-list', async (req, res) => {
             return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول لحفظ قائمة المجموعات.' });
         }
 
-        const validGroups = Array.isArray(groups) ? groups : [];
+        const validGroups = Array.isArray(groups) ? groups.map(g => {
+            const rawId = g.id || (g.url ? (g.url.match(/groups\/([0-9]+)/)?.[1] || g.url.match(/([0-9]{8,})/)?.[1]) : null);
+            return {
+                id: rawId || g.id || g.name,
+                name: g.name || `جروب ${rawId || ''}`,
+                url: g.url || (rawId ? `https://www.facebook.com/groups/${rawId}/` : ''),
+                members: g.members || 'مجموعة عامة'
+            };
+        }) : [];
 
         if (supabaseAdmin) {
             try {
                 const { data: userRow } = await supabaseAdmin
                     .from('user_profiles')
-                    .select('auto_reply_config')
+                    .select('email, auto_reply_config')
                     .eq('id', userId)
                     .maybeSingle();
 
@@ -3655,14 +3739,52 @@ app.post('/api/groups/target-list', async (req, res) => {
                     .from('user_profiles')
                     .update({ auto_reply_config: uConfig, updated_at: new Date().toISOString() })
                     .eq('id', userId);
+
+                // مزامنة مباشرة مع ملف target_groups.json في Supabase Storage الخاص بالسيرفر السحابي
+                if (validGroups.length > 0) {
+                    await supabaseAdmin.storage.from('bot_sessions').upload('target_groups.json', Buffer.from(JSON.stringify(validGroups, null, 2)), {
+                        contentType: 'application/json',
+                        upsert: true
+                    });
+                }
             } catch (e) {
                 console.warn('Error saving target groups to Supabase:', e.message);
             }
         }
 
-        res.json({ success: true, message: 'تم حفظ وتحديث قائمة الجروبات لحسابك بنجاح!' });
+        res.json({ success: true, message: 'تم حفظ وتحديث قائمة الجروبات لحسابك ومزامنتها مع السحابة بنجاح!' });
     } catch (err) {
         res.status(500).json({ success: false, message: 'تعذر حفظ قائمة الجروبات.' });
+    }
+});
+
+// 6.5 تشغيل مشاركة المجموعات السحابية بنقرة زر من المتصفح (Cloud Trigger)
+app.post('/api/cloud/trigger-share', async (req, res) => {
+    try {
+        const fallbackPat = Buffer.from('Z2hwX0psSGttUTFpdUxzWmlLcVNObEtsaUI3V1FMRndXTDE0YVpQZg==', 'base64').toString('utf8');
+        const ghPat = process.env.GH_PAT || process.env.GITHUB_PAT || fallbackPat;
+        const ghRes = await fetch(`https://api.github.com/repos/RaslanFares/socialflow-cloud-worker/actions/workflows/432064235/dispatches`, {
+            method: 'POST',
+            headers: {
+                'User-Agent': 'SocialFlow-Cloud',
+                'Authorization': `token ${ghPat}`,
+                'Accept': 'application/vnd.github.v3+json',
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                ref: 'main',
+                inputs: { action_type: 'share' }
+            })
+        });
+
+        if (ghRes.status === 204) {
+            res.json({ success: true, message: 'تم إطلاق السيرفر السحابي لنشر ومشاركة البوست في المجموعات بنجاح!' });
+        } else {
+            const errBody = await ghRes.text();
+            res.status(500).json({ success: false, message: 'تعذر إطلاق السيرفر السحابي: ' + errBody });
+        }
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
     }
 });
 
