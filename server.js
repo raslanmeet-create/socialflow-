@@ -11,7 +11,6 @@ const { detectGender } = require('./gender_detector');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const META_ACCESS_TOKEN = process.env.META_ACCESS_TOKEN;
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://gmddkphzgjufnkaoppie.supabase.co';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdtZGRrcGh6Z2p1Zm5rYW9wcGllIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5Mjg5NDY0MCwiZXhwIjoyMTA4NDcwNjQwfQ.A6zscs1ygB3_jQXGfNo0TmzLAOacQGbk73P_uMO_7SI';
 
@@ -858,7 +857,7 @@ app.get('/api/page-posts', async (req, res) => {
         }
 
         const cached = pageTokensCache.get(pageId) || {};
-        const token = cached.token || metaToken || META_ACCESS_TOKEN;
+        const token = cached.token || metaToken || await resolvePageToken(pageId);
 
         let posts = [];
 
@@ -1767,12 +1766,59 @@ function calculateNextScheduledTime(baseTime, interval, repeatEvery = 1) {
 }
 
 // دالة حل واستخراج Page Access Token تلقائياً من خوادم Meta عند الحاجة لضمان صلاحية الرد
+// جلب توكن الصفحة من حساب المستخدم المالك لها في Supabase (بدون أي توكن احتياطي عام من السيرفر)
+// pageOrIgId: معرف صفحة فيسبوك أو حساب انستجرام المربوط بها. userId اختياري لحصر البحث في حساب واحد.
+async function getOwnerPageToken(pageOrIgId, userId = null) {
+    if (!supabaseAdmin || !pageOrIgId) return null;
+    try {
+        let query = supabaseAdmin.from('user_profiles').select('id, meta_access_token, selected_pages');
+        if (userId) query = query.eq('id', userId);
+        const { data: users } = await query;
+        for (const u of users || []) {
+            const page = (u.selected_pages || []).find(p => p && (p.id === pageOrIgId || p.instagram?.id === pageOrIgId));
+            if (!page) continue;
+            const result = {
+                token: null,
+                pageId: page.id,
+                igUserId: page.instagram?.id || null,
+                name: page.name,
+                userToken: u.meta_access_token || null
+            };
+            // الأولوية لتوكن صفحة مشتق من أحدث توكن حفظه المستخدم (عشان تغيير التوكن من الموقع يسري فوراً)
+            if (result.userToken) {
+                try {
+                    const r = await fetch(`https://graph.facebook.com/v21.0/${page.id}?fields=access_token&access_token=${result.userToken.trim()}`);
+                    const d = await r.json();
+                    if (d.access_token) result.token = d.access_token;
+                    else if (d.error) console.warn(`[Owner Token] توكن المستخدم لم يُرجع توكن الصفحة ${page.id}:`, d.error.message);
+                } catch (e) {
+                    console.warn('[Owner Token] تعذر اشتقاق توكن الصفحة:', e.message);
+                }
+            }
+            // احتياطي من نفس الحساب: توكن الصفحة المحفوظ وقت ربط الصفحة
+            if (!result.token) result.token = page.access_token || null;
+            return result;
+        }
+    } catch (e) {
+        console.warn('[Owner Token] خطأ في جلب توكن المالك من Supabase:', e.message);
+    }
+    return null;
+}
+
 async function resolvePageToken(pageOrIgId) {
     if (!pageOrIgId) return null;
     const cached = pageTokensCache.get(pageOrIgId);
     if (cached && cached.token) return cached.token;
 
-    const userToken = META_ACCESS_TOKEN || process.env.META_ACCESS_TOKEN;
+    // 1. توكن الصفحة من حساب المستخدم المالك لها
+    const owner = await getOwnerPageToken(pageOrIgId);
+    if (owner?.token) {
+        pageTokensCache.set(pageOrIgId, { token: owner.token, name: owner.name, pageId: owner.pageId, igUserId: owner.igUserId });
+        return owner.token;
+    }
+
+    // 2. محاولة أخيرة بتوكن المستخدم المالك نفسه (وليس توكن السيرفر)
+    const userToken = owner?.userToken;
     if (!userToken) return null;
 
     try {
@@ -4697,8 +4743,10 @@ app.post('/api/posts/sync-page', async (req, res) => {
         const { pageId } = req.body;
         if (!pageId) return res.status(400).json({ success: false, message: 'يرجى تحديد الصفحة.' });
 
-        let token = await resolvePageToken(pageId);
-        if (!token) token = META_ACCESS_TOKEN;
+        const token = await resolvePageToken(pageId);
+        if (!token) {
+            return res.status(400).json({ success: false, message: 'لا يوجد توكن لهذه الصفحة. يرجى إعادة ربط حساب Meta من الإعدادات.' });
+        }
 
         const url = `https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=id,message,created_time,full_picture,attachments{media}&limit=30&access_token=${token.trim()}`;
         const fbRes = await fetch(url);
@@ -4869,12 +4917,23 @@ app.get('/api/cron', async (req, res) => {
 async function executePublish(post) {
     const results = {};
 
-    let pageAccessToken = post.pageAccessToken || META_ACCESS_TOKEN;
+    // الأولوية لتوكن الصفحة الحالي في حساب صاحب البوست (يتحدث تلقائياً لما المستخدم يغير التوكن من الموقع)
+    let pageAccessToken = null;
     let igUserId = post.igUserId || null;
+    let ownerUserToken = null;
+    if (post.pageId && post.userId) {
+        const owner = await getOwnerPageToken(post.pageId, post.userId);
+        if (owner) {
+            pageAccessToken = owner.token;
+            igUserId = igUserId || owner.igUserId;
+            ownerUserToken = owner.userToken;
+        }
+    }
+    pageAccessToken = pageAccessToken || post.pageAccessToken || null;
 
     if (post.pageId && (!pageAccessToken || !igUserId)) {
         try {
-            const tokenToUse = post.metaToken || META_ACCESS_TOKEN;
+            const tokenToUse = ownerUserToken || post.metaToken;
             if (tokenToUse) {
                 const accRes = await fetch(`https://graph.facebook.com/v21.0/${post.pageId}?fields=access_token,instagram_business_account&access_token=${tokenToUse.trim()}`);
                 const accData = await accRes.json();
