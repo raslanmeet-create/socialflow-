@@ -182,7 +182,7 @@ async function fetchPostGraphStats(postId, token) {
 }
 
 // 9. مشاركة المنشور داخل مجموعة عامة محددة بالـ ID
-// يستخدم mbasic.facebook.com (نسخة خفيفة) لسرعة التحميل وسهولة الأتمتة
+// يستخدم www.facebook.com مع هوية الصفحة التجارية (بعد التبديل)
 async function shareToGroupByUrl(page, group, postUrl, caption) {
     const groupId = group.id || group.groupId || (group.url ? group.url.match(/groups\/([0-9]+)/)?.[1] : null);
     const groupName = group.name || `مجموعة (${groupId || 'عامة'})`;
@@ -195,191 +195,44 @@ async function shareToGroupByUrl(page, group, postUrl, caption) {
     }
 
     try {
-        // الطريقة 1: استخدام mbasic.facebook.com (أسرع وأخف)
-        const mbasicUrl = `https://mbasic.facebook.com/groups/${groupId}/`;
-        console.log(`🌐 فتح النسخة الخفيفة: ${mbasicUrl}`);
-        
-        await page.goto(mbasicUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        await sleep(3000);
+        const groupUrl = `https://www.facebook.com/groups/${groupId}/`;
+        await page.goto(groupUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
+        await sleep(8000);
 
-        const currentUrl = page.url();
-        
         // فحص تسجيل الدخول
-        if (currentUrl.includes('login') || currentUrl.includes('checkpoint')) {
+        if (page.url().includes('login') || page.url().includes('checkpoint')) {
             console.log(`⚠️ الحساب غير مسجل دخول أو محظور.`);
             return false;
         }
 
-        // فحص هل المجموعة موجودة ومتاحة
-        const pageContent = await page.content();
-        if (pageContent.includes('هذا المحتوى غير متاح') || pageContent.includes('content isn\'t available')) {
-            console.log(`⚠️ المجموعة غير متاحة أو محذوفة.`);
-            return false;
-        }
-
-        // البحث عن نموذج النشر في mbasic (يكون form بسيط مع textarea)
-        const hasPostForm = await page.evaluate(() => {
-            // في mbasic، نموذج النشر يحتوي على textarea داخل form
-            const textareas = document.querySelectorAll('textarea');
-            const forms = document.querySelectorAll('form[action*="composer"]');
-            return {
-                textareaCount: textareas.length,
-                formCount: forms.length,
-                // جمع كل الروابط التي تحتوي على "composer" أو "posting"
-                composerLinks: Array.from(document.querySelectorAll('a')).filter(a => {
-                    const href = a.href || '';
-                    return href.includes('composer') || href.includes('posting');
-                }).map(a => ({ href: a.href, text: (a.innerText || '').trim().substring(0, 50) })).slice(0, 5),
-                // البحث عن زر/رابط "اكتب شيئاً"
-                writeLinks: Array.from(document.querySelectorAll('a, input[type="submit"]')).filter(el => {
-                    const t = (el.innerText || el.value || '').trim();
-                    return t.includes('اكتب') || t.includes('Write') || t.includes('منشور') || t.includes('post');
-                }).map(el => ({ href: el.href || '', text: (el.innerText || el.value || '').trim().substring(0, 50) })).slice(0, 5)
-            };
-        });
-        
-        console.log(`📋 نتائج فحص الصفحة: textareas=${hasPostForm.textareaCount}, forms=${hasPostForm.formCount}`);
-        if (hasPostForm.composerLinks.length > 0) console.log(`   روابط composer:`, JSON.stringify(hasPostForm.composerLinks));
-        if (hasPostForm.writeLinks.length > 0) console.log(`   روابط كتابة:`, JSON.stringify(hasPostForm.writeLinks));
-
-        // محاولة النشر مباشرة إذا وجد textarea
-        if (hasPostForm.textareaCount > 0) {
-            const postText = `${caption.slice(0, 180)}\n\nتفاصيل المنشور:\n${postUrl}`;
-            
-            const posted = await page.evaluate((text) => {
-                const textarea = document.querySelector('textarea');
-                if (!textarea) return false;
-                textarea.value = text;
-                textarea.focus();
-                // البحث عن زر الإرسال
-                const form = textarea.closest('form');
-                if (form) {
-                    const submitBtn = form.querySelector('input[type="submit"]');
-                    if (submitBtn) {
-                        submitBtn.click();
-                        return true;
-                    }
-                }
-                return false;
-            }, postText);
-            
-            if (posted) {
-                console.log(`✅ تم النشر بنجاح في مجموعة [${groupName}] عبر mbasic!`);
-                await sleep(5000);
-                return true;
-            }
-        }
-
-        // إذا لم يوجد textarea مباشرة، جرب فتح صفحة الكتابة
-        // في mbasic، رابط النشر عادة يكون /groups/{id}/?composer
-        const composerUrl = `https://mbasic.facebook.com/groups/${groupId}/?ref=group_header&action=create_post`;
-        console.log(`📝 محاولة فتح صفحة النشر: ${composerUrl}`);
-        
-        await page.goto(composerUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        await sleep(3000);
-
-        // محاولة النشر من صفحة الكتابة
-        const composerPosted = await page.evaluate((text) => {
-            const textareas = document.querySelectorAll('textarea');
-            for (const textarea of textareas) {
-                textarea.value = text;
-                textarea.focus();
-                const form = textarea.closest('form');
-                if (form) {
-                    const submitBtn = form.querySelector('input[type="submit"]');
-                    if (submitBtn) {
-                        submitBtn.click();
-                        return 'submitted';
-                    }
-                }
-            }
-            // إذا لم يوجد textarea، ابحث عن أي حقل إدخال
-            const inputs = document.querySelectorAll('input[name="xc_message"]');
-            for (const inp of inputs) {
-                inp.value = text;
-                const form = inp.closest('form');
-                if (form) {
-                    const submitBtn = form.querySelector('input[type="submit"]');
-                    if (submitBtn) {
-                        submitBtn.click();
-                        return 'submitted';
-                    }
-                }
-            }
-            return 'no_field';
-        }, `${caption.slice(0, 180)}\n\nتفاصيل المنشور:\n${postUrl}`);
-
-        if (composerPosted === 'submitted') {
-            console.log(`✅ تم النشر بنجاح في مجموعة [${groupName}] عبر صفحة الكتابة!`);
-            await sleep(5000);
-            return true;
-        }
-
-        // الطريقة 3: استخدام Share Dialog على mbasic
-        // نفتح صفحة المشاركة مباشرة للمنشور المستهدف
-        const postId = postUrl.match(/posts\/(\d+)/)?.[1] || postUrl.match(/pfbid\w+/)?.[0];
-        if (postId) {
-            const shareDialogUrl = `https://mbasic.facebook.com/composer/mbasic/?c_src=share_dialog&c_tgt=groups&c_target_group_id=${groupId}&share_source_type=unknown&content_id=${postId}`;
-            console.log(`🔗 محاولة المشاركة عبر Share Dialog...`);
-            
-            await page.goto(shareDialogUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-            await sleep(3000);
-            
-            const sharePosted = await page.evaluate((text) => {
-                const textareas = document.querySelectorAll('textarea');
-                for (const textarea of textareas) {
-                    textarea.value = text || '';
-                }
-                // البحث عن زر المشاركة/النشر
-                const submitBtns = document.querySelectorAll('input[type="submit"], button[type="submit"]');
-                for (const btn of submitBtns) {
-                    const val = (btn.value || btn.innerText || '').trim();
-                    if (val.includes('نشر') || val.includes('شارك') || val.includes('Post') || val.includes('Share') || val.includes('مشاركة')) {
-                        btn.click();
-                        return 'shared';
-                    }
-                }
-                // جرب أي submit button
-                if (submitBtns.length > 0) {
-                    submitBtns[0].click();
-                    return 'clicked_first_submit';
-                }
-                return 'no_button';
-            }, caption.slice(0, 150));
-            
-            if (sharePosted === 'shared' || sharePosted === 'clicked_first_submit') {
-                console.log(`✅ تم مشاركة المنشور في مجموعة [${groupName}] عبر Share Dialog!`);
-                await sleep(5000);
-                return true;
-            }
-            console.log(`ℹ️ نتيجة Share Dialog: ${sharePosted}`);
-        }
-
-        // الطريقة 4: محاولة عبر desktop facebook مع timeout أطول
-        console.log(`🔄 محاولة أخيرة عبر facebook.com العادي...`);
-        const desktopUrl = `https://www.facebook.com/groups/${groupId}/`;
-        await page.goto(desktopUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
-        await sleep(6000);
-
         // إغلاق أي نوافذ منبثقة
         await page.keyboard.press('Escape');
-        await sleep(500);
-        await page.evaluate(() => {
-            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-            for (const d of dialogs) {
-                if ((d.innerText || '').includes('رمز PIN') || (d.innerText || '').includes('PIN')) {
-                    const closeBtn = d.querySelector('div[aria-label="إغلاق"], div[aria-label="Close"], button');
-                    if (closeBtn) closeBtn.click();
-                }
-            }
-        });
+        await sleep(1000);
 
-        // البحث عن زر/مربع النشر
+        // فحص زر الانضمام إلى المجموعة إذا لم تكن منضمة
+        const joinResult = await page.evaluate(() => {
+            const btns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'));
+            const joinBtn = btns.find(b => {
+                const t = (b.innerText || '').trim();
+                return t === 'انضمام إلى المجموعة' || t === 'Join group' || t === 'انضمام' || t === 'Join Group';
+            });
+            if (joinBtn) {
+                joinBtn.click();
+                return 'joined';
+            }
+            return 'already_member';
+        });
+        if (joinResult === 'joined') {
+            console.log(`📌 تم الانضمام للمجموعة. انتظار...`);
+            await sleep(3000);
+        }
+
+        // البحث عن زر/مربع النشر ("اكتب شيئًا...")
         const boxClicked = await page.evaluate(() => {
             const spans = Array.from(document.querySelectorAll('span, div[role="button"]'));
             const writeBtn = spans.find(s => {
                 const t = (s.innerText || '').trim();
-                return (t.includes('اكتب') && !t.includes('تعليق')) || t.includes('إنشاء منشور') || t.includes('Write something') || t.includes('Create a public post');
+                return (t.includes('اكتب') && !t.includes('تعليق')) || t.includes('Write something');
             });
             if (writeBtn) {
                 const btn = writeBtn.closest('div[role="button"]') || writeBtn;
@@ -389,50 +242,53 @@ async function shareToGroupByUrl(page, group, postUrl, caption) {
             return false;
         });
 
-        if (boxClicked) {
-            await sleep(4000);
-
-            const focused = await page.evaluate(() => {
-                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                const comp = dialogs.find(d => (d.innerText || '').includes('إنشاء منشور') || (d.innerText || '').includes('Create post'));
-                if (!comp) return false;
-                const editable = comp.querySelector('div[contenteditable="true"], div[role="textbox"]');
-                if (editable) {
-                    editable.focus();
-                    return true;
-                }
-                return false;
-            });
-
-            const postText = `${caption.slice(0, 180)}\n\nتفاصيل المنشور:\n${postUrl}`;
-            await page.keyboard.type(postText, { delay: 30 });
-            await sleep(3000);
-
-            const postClicked = await page.evaluate(() => {
-                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                const comp = dialogs.find(d => (d.innerText || '').includes('إنشاء منشور') || (d.innerText || '').includes('Create post')) || document;
-                const btns = Array.from(comp.querySelectorAll('div[role="button"], span[role="button"], button'));
-                const submitBtn = btns.find(b => {
-                    const aria = (b.getAttribute('aria-label') || '').trim();
-                    const txt = (b.innerText || '').trim();
-                    const disabled = b.getAttribute('aria-disabled') === 'true';
-                    return !disabled && (aria === 'نشر' || txt === 'نشر' || aria === 'Post' || txt === 'Post');
-                });
-                if (submitBtn) {
-                    submitBtn.click();
-                    return true;
-                }
-                return false;
-            });
-
-            if (postClicked) {
-                console.log(`✅ تم الضغط على زر النشر في مجموعة [${groupName}] بنجاح!`);
-                await sleep(5000);
-                return true;
-            }
+        if (!boxClicked) {
+            console.log(`ℹ️ لم يتم العثور على صندوق النشر في مجموعة [${groupName}].`);
+            return false;
         }
 
-        console.log(`ℹ️ لم يتم العثور على طريقة للنشر في مجموعة [${groupName}].`);
+        await sleep(4000);
+
+        // التركيز على حقل الكتابة داخل نافذة إنشاء المنشور
+        await page.evaluate(() => {
+            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+            const comp = dialogs.find(d => (d.innerText || '').includes('إنشاء منشور') || (d.innerText || '').includes('Create post'));
+            if (!comp) return;
+            const editable = comp.querySelector('div[contenteditable="true"], div[role="textbox"]');
+            if (editable) editable.focus();
+        });
+        await sleep(500);
+
+        // كتابة المحتوى
+        const postText = `${caption.slice(0, 180)}\n\nتفاصيل المنشور:\n${postUrl}`;
+        await page.keyboard.type(postText, { delay: 30 });
+        await sleep(3000);
+
+        // الضغط على زر "نشر"
+        const postClicked = await page.evaluate(() => {
+            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+            const comp = dialogs.find(d => (d.innerText || '').includes('إنشاء منشور') || (d.innerText || '').includes('Create post')) || document;
+            const btns = Array.from(comp.querySelectorAll('div[role="button"], span[role="button"], button'));
+            const submitBtn = btns.find(b => {
+                const aria = (b.getAttribute('aria-label') || '').trim();
+                const txt = (b.innerText || '').trim();
+                const disabled = b.getAttribute('aria-disabled') === 'true';
+                return !disabled && (aria === 'نشر' || txt === 'نشر' || aria === 'Post' || txt === 'Post');
+            });
+            if (submitBtn) {
+                submitBtn.click();
+                return true;
+            }
+            return false;
+        });
+
+        if (postClicked) {
+            console.log(`✅ تم الضغط على زر النشر في مجموعة [${groupName}] بنجاح!`);
+            await sleep(6000);
+            return true;
+        } else {
+            console.log(`⚠️ لم يتم العثور على زر النشر أو الزر معطل.`);
+        }
     } catch (err) {
         console.warn(`خطأ أثناء النشر في المجموعة ${groupName}:`, err.message);
     }
@@ -538,6 +394,67 @@ async function runCloudWorker() {
     if (mainBotSession && mainBotSession.cookies && mainBotSession.cookies.length > 0) {
         await page.setCookie(...mainBotSession.cookies);
     }
+
+    // =========================================================================
+    // التبديل إلى هوية الصفحة التجارية قبل النشر في المجموعات
+    // الخطوة 1: فتح صفحة الصفحة التجارية
+    // الخطوة 2: الضغط على زر "تبديل الآن" للتبديل إلى هوية الصفحة
+    // =========================================================================
+    console.log('\n🔄 جاري التبديل إلى هوية الصفحة التجارية...');
+    let switchedToPage = false;
+    try {
+        await page.goto('https://www.facebook.com/RaslansMarketing', { waitUntil: 'domcontentloaded', timeout: 90000 });
+        await sleep(6000);
+        await page.keyboard.press('Escape');
+        await sleep(1000);
+
+        // الضغط على زر "تبديل الآن"
+        const switchClicked = await page.evaluate(() => {
+            // أولاً: ابحث عن زر "تبديل الآن" بالـ aria-label
+            const btns = Array.from(document.querySelectorAll('div[role="button"]'));
+            for (const btn of btns) {
+                const aria = (btn.getAttribute('aria-label') || '').trim();
+                if (aria === 'تبديل الآن' || aria === 'Switch Now') {
+                    btn.click();
+                    return 'switch_now';
+                }
+            }
+            // ثانياً: ابحث عن span "تبديل الآن" داخل زر
+            const spans = Array.from(document.querySelectorAll('span'));
+            for (const s of spans) {
+                const t = (s.innerText || '').trim();
+                if (t === 'تبديل الآن' || t === 'Switch Now') {
+                    const btn = s.closest('div[role="button"]') || s;
+                    btn.click();
+                    return 'switch_now_span';
+                }
+            }
+            return null;
+        });
+
+        if (switchClicked) {
+            console.log(`✅ تم الضغط على زر التبديل: ${switchClicked}`);
+            await sleep(8000);
+
+            // التحقق: هل ظهر i_user cookie (يعني التبديل نجح)
+            const updatedCookies = await page.cookies('https://www.facebook.com');
+            const iUser = updatedCookies.find(c => c.name === 'i_user');
+            if (iUser) {
+                switchedToPage = true;
+                console.log(`✅ تم التبديل إلى هوية الصفحة التجارية بنجاح! (i_user: ${iUser.value})`);
+            } else {
+                console.log('⚠️ لم يتم العثور على i_user بعد التبديل');
+            }
+        } else {
+            console.log('⚠️ لم يتم العثور على زر "تبديل الآن"');
+        }
+    } catch (switchErr) {
+        console.warn('⚠️ خطأ أثناء التبديل:', switchErr.message);
+    }
+
+    await sendTelegram(switchedToPage 
+        ? '✅ تم التبديل إلى هوية الصفحة التجارية Raslans Marketing - جاري النشر في المجموعات...'
+        : '⚠️ تعذر التبديل إلى الصفحة - سيتم المحاولة بالهوية الحالية...');
 
     for (let idx = 0; idx < targetBatch.length; idx++) {
         const grp = targetBatch[idx];

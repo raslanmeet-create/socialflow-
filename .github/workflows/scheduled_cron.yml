@@ -1,8 +1,6 @@
 name: SocialFlow Cloud Scheduled Posts Cron
-
 on:
   schedule:
-    # يعمل تلقائياً كل 10 دقائق لفحص المنشورات المجدولة ونشرها بدون توقف
     - cron: '*/10 * * * *'
   workflow_dispatch:
 
