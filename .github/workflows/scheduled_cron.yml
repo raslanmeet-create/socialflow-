@@ -1,7 +1,6 @@
 name: SocialFlow Cloud Scheduled Posts Cron
 on:
-  schedule:
-    - cron: '*/10 * * * *'
+  # Scheduling moved to cron-job.org (every 5 min). Manual runs only.
   workflow_dispatch:
 
 jobs:
