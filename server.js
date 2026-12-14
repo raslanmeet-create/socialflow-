@@ -1286,6 +1286,20 @@ app.get('/api/autoreply/logs', async (req, res) => {
     }
 });
 
+// ماسنجر وانستجرام لا يدعمان Markdown: تحويل أي تنسيق لنص عادي حتى لا تظهر النجوم للعميل
+function stripMarkdownForChat(text) {
+    if (!text || typeof text !== 'string') return '';
+    return text
+        .replace(/\*\*(.+?)\*\*/gs, '$1')
+        .replace(/__(.+?)__/gs, '$1')
+        .replace(/~~(.+?)~~/gs, '$1')
+        .replace(/`{1,3}([^`]*)`{1,3}/g, '$1')
+        .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+        .replace(/^\s*[*\-•]\s+/gm, '🔹 ')
+        .replace(/\*{2,}/g, '')
+        .replace(/(^|\s)\*(\S[^*\n]*?\S|\S)\*(?=\s|$|[.,!؟،])/g, '$1$2');
+}
+
 // ========================================================
 // 🧠 محرك الذكاء الاصطناعي لتوليد الردود (Groq gpt-oss-120b)
 // ========================================================
@@ -1468,6 +1482,13 @@ ${config?.customPrompt && typeof config.customPrompt === 'string' && config.cust
 4. منع الأقواس والنصوص النائبة نهائياً:
    - ممنوع كتابة [أدخل الرابط] أو [السعر] أو أي نص بين أقواس مربعة.
 
+5. ممنوع تنسيق Markdown نهائياً:
+   - ماسنجر وانستجرام لا يعرضان التنسيق، فالنجوم تظهر للعميل كما هي.
+   - ممنوع استخدام ** أو __ أو # أو ` أو بدء السطر بـ * أو -.
+   - للعناوين والنقاط استخدم الإيموجي فقط مثل 🔹 و ✅ و 📲.
+
+6. نادِ العميل باسمه الأول مرة واحدة على الأقل في الرد العام وفي الرسالة الخاصة، بنفس صيغة الجنس المحددة أعلاه.
+
 يجب الرد بصيغة JSON حصراً بالشكل التالي:
 {
   "intent": "compliment",
@@ -1542,7 +1563,7 @@ ${config?.customPrompt && typeof config.customPrompt === 'string' && config.cust
     // تنظيف صارم لأي نصوص نائبة مع فرض قاعدة المسافات والأسطر الفارغة \n\n بين كل الأسطر
     const cleanPlaceholders = (text, isPrivate = false) => {
         if (!text || typeof text !== 'string') return '';
-        let cleaned = text
+        let cleaned = stripMarkdownForChat(text)
             .replace(/\[(?:أدخل|ضع|اضف)?\s*رابط[^\]]*\]/gi, 'عبر رسائل الصفحة أو الواتساب مباشرة')
             .replace(/\[(?:أدخل|ضع)?\s*السعر[^\]]*\]/gi, 'حسب تفاصيل العرض')
             .replace(/\[[^\]]+\]/g, '') // إزالة أي أقواس مربعة متبقية
@@ -1583,23 +1604,23 @@ ${config?.customPrompt && typeof config.customPrompt === 'string' && config.cust
         if (parsed.publicReply && !parsed.publicReply.includes('الخاص') && !parsed.publicReply.includes('DM') && !parsed.publicReply.includes('رسالة')) {
             publicReply = cleanPlaceholders(parsed.publicReply, false);
         } else if (normalizedComment.includes('ينور')) {
-            publicReply = 'وعليك يا غالي تسلم، كلك ذوق والله 🌸';
+            publicReply = isFemale ? `وعليكي ${titleAddressing} تسلمي، كلك ذوق والله 🌸` : `وعليك ${titleAddressing} تسلم، كلك ذوق والله 🌸`;
         } else if (normalizedComment.includes('توفيق')) {
-            publicReply = 'حبيبي تسلم، ربنا يوفقك ويكرمك يا رب ❤️😊';
+            publicReply = isFemale ? `تسلمي ${titleAddressing}، ربنا يوفقك ويكرمك يا رب ❤️😊` : `تسلم ${titleAddressing}، ربنا يوفقك ويكرمك يا رب ❤️😊`;
         } else if (normalizedComment.includes('تسلم') || normalizedComment.includes('عاش')) {
-            publicReply = 'تسلم يا غالي ويسعدنا دائماً كلامك الطيب وذوقك الراقي ❤️';
+            publicReply = isFemale ? `تسلمي ${titleAddressing} ويسعدنا دايماً كلامك الطيب ❤️` : `تسلم ${titleAddressing} ويسعدنا دايماً كلامك الطيب ❤️`;
         } else {
-            publicReply = 'شكراً لحضرتك جداً نورتنا وكلك ذوق ❤️😊';
+            publicReply = `شكراً لحضرتك جداً ${titleAddressing}! ${welcomeTerm} وكلك ذوق ❤️😊`;
         }
     } else {
-        publicReply = cleanPlaceholders(parsed.publicReply || `أهلاً يا أستاذ ${customerName}! نورتنا 🌸 كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 شيك عليها وهكون معاك!`, false);
+        publicReply = cleanPlaceholders(parsed.publicReply || `أهلاً بحضرتك ${titleAddressing}! ${welcomeTerm} كل تفاصيل الخدمة بعتناهالك في رسالة خاصة على الـ DM 📩 ${dmWord}`, false);
     }
 
     let privateMessage = '';
     let shouldSendDm = false;
 
     if (!isCompliment && (parsed.sendDm !== false || parsed.privateMessage)) {
-        const rawDm = parsed.privateMessage || `أهلاً بحضرتك يا فندم! نورتنا في ${projectName}.\nبخصوص استفسارك، يسعدنا خدمتك وتوفير كل التفاصيل لحضرتك بأعلى جودة.\n📞 هاتف الاتصال: ${config.callPhone || 'عبر رسائل الصفحة'}\n📲 محادثة واتساب: ${formatWhatsAppLink(config.whatsapp) || 'عبر رسائل الصفحة'}\nتشرفنا بحضرتك دائماً!`;
+        const rawDm = parsed.privateMessage || `أهلاً بحضرتك ${titleAddressing}! ${welcomeTerm} في ${projectName}.\nبخصوص استفسارك، يسعدنا خدمتك وتوفير كل التفاصيل لحضرتك بأعلى جودة.\n📞 هاتف الاتصال: ${config.callPhone || 'عبر رسائل الصفحة'}\n📲 محادثة واتساب: ${formatWhatsAppLink(config.whatsapp) || 'عبر رسائل الصفحة'}\nتشرفنا بحضرتك دائماً!`;
         privateMessage = cleanPlaceholders(rawDm, true);
         shouldSendDm = !!privateMessage;
     }
@@ -1854,8 +1875,64 @@ async function resolvePageToken(pageOrIgId) {
     return null;
 }
 
+// ========================================================
+// 🔁 منع تكرار الرد على نفس التعليق (Meta بتعيد إرسال الويبهوك أحياناً)
+// ========================================================
+const processedCommentIds = new Set();
+let processedTableMissing = false;
+
+// تحجز التعليق للمعالجة مرة واحدة فقط. ترجع false لو التعليق اتعالج قبل كده.
+async function claimCommentOnce(commentId, platform, pageOrIgId) {
+    if (!commentId) return false;
+    // 1. حماية داخل نفس السيرفر
+    if (processedCommentIds.has(commentId)) return false;
+    processedCommentIds.add(commentId);
+    if (processedCommentIds.size > 5000) {
+        processedCommentIds.delete(processedCommentIds.values().next().value);
+    }
+
+    // 2. حماية دائمة عبر كل نسخ السيرفر: إدخال فريد في Supabase (يفشل لو التعليق متسجل قبل كده)
+    if (supabaseAdmin && !processedTableMissing) {
+        try {
+            const { error } = await supabaseAdmin
+                .from('auto_reply_processed')
+                .insert({ comment_id: String(commentId), platform, page_id: String(pageOrIgId || '') });
+            if (!error) return true;
+            if (error.code === '23505') {
+                console.log(`[Auto-Reply Dedup] التعليق ${commentId} اتعالج قبل كده، تم التخطي.`);
+                return false;
+            }
+            if (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|schema cache/i.test(error.message || '')) {
+                processedTableMissing = true;
+                console.warn('[Auto-Reply Dedup] جدول auto_reply_processed غير موجود في Supabase. شغّل ملف SQL الخاص به لتفعيل الحماية الدائمة.');
+            } else {
+                console.warn('[Auto-Reply Dedup] تعذر تسجيل التعليق:', error.message);
+            }
+        } catch (e) {
+            console.warn('[Auto-Reply Dedup] خطأ:', e.message);
+        }
+    }
+    return true;
+}
+
+// فحص احتياطي من Meta نفسها: هل الصفحة ردت على التعليق ده قبل كده؟
+async function pageAlreadyReplied(commentId, token, platform, ownIds) {
+    try {
+        const edge = platform === 'instagram' ? 'replies' : 'comments';
+        const fields = platform === 'instagram' ? 'from,username' : 'from';
+        const r = await fetch(`https://graph.facebook.com/v21.0/${commentId}/${edge}?fields=${fields}&limit=50&access_token=${token.trim()}`);
+        const d = await r.json();
+        return (d.data || []).some(c => c.from && ownIds.includes(String(c.from.id)));
+    } catch {
+        return false;
+    }
+}
+
 // المعالج الشامل لدورة الرد التلقائي عند استلام تعليق
 async function handleIncomingComment({ platform, pageOrIgId, commentId, commentText, postId, senderId, senderName }) {
+    // 0. منع التكرار: كل تعليق يتعالج مرة واحدة بس (رد + رسالة خاصة)
+    if (!(await claimCommentOnce(commentId, platform, pageOrIgId))) return;
+
     // 1. جلب إعدادات وقاعدة معرفة العميل للصفحة المحددة
     const config = await getAutoReplyConfig(pageOrIgId);
     if (!config.enabled) {
@@ -1880,6 +1957,15 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
     if (!token) {
         console.warn(`[Auto-Reply] لا يوجد Access Token متاح للصفحة: ${pageOrIgId}`);
         return;
+    }
+
+    // حماية إضافية لو جدول منع التكرار مش موجود: نتأكد من Meta إن الصفحة مردتش قبل كده
+    if (processedTableMissing) {
+        const ownIds = [pageOrIgId, cached.pageId, cached.igUserId].filter(Boolean).map(String);
+        if (await pageAlreadyReplied(commentId, token, platform, ownIds)) {
+            console.log(`[Auto-Reply Dedup] الصفحة ردت فعلاً على التعليق ${commentId}، تم التخطي.`);
+            return;
+        }
     }
 
     // 3. استخراج كابشن المنشور لفهم سياق استفسار العميل بدقة
@@ -2027,6 +2113,10 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
 
     // الخطوة 2: الرد العام على المنشور (Public Reply)
     if (config.replyComment && replyData.publicReply) {
+        // انستجرام: منشن العميل في أول الرد عشان يوصله إشعار باسمه (فيسبوك الرد بيظهر تحت تعليقه ويوصله إشعار تلقائياً)
+        if (platform === 'instagram' && senderName && /^[A-Za-z0-9._]{1,30}$/.test(senderName) && !replyData.publicReply.includes(`@${senderName}`)) {
+            replyData.publicReply = `@${senderName} ${replyData.publicReply}`;
+        }
         const replyRes = await executePublicReply(commentId, replyData.publicReply, token, platform);
         if (replyRes.success) {
             actionsTaken.push('reply');
