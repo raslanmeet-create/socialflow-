@@ -16,3 +16,4 @@ scratch/
 client_config.json
 extracted_booster_sessions.json
 main_bot_session.json
+group_rotation_state.json
