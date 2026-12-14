@@ -263,6 +263,11 @@ async function getAutoReplyConfig(pageOrIgId) {
                     if (ownsPage) {
                         const uConfig = u.auto_reply_config || {};
                         let matchedPageConfig = pageOrIgId ? (uConfig.pages?.[pageOrIgId] || null) : (uConfig.global || null);
+                        // تعليقات انستجرام تصل بمعرف حساب IG: نستخدم إعدادات صفحة الفيسبوك المربوطة به
+                        if (!matchedPageConfig && pageOrIgId) {
+                            const linkedPage = u.selected_pages.find(p => p.instagram?.id === pageOrIgId);
+                            if (linkedPage) matchedPageConfig = uConfig.pages?.[linkedPage.id] || null;
+                        }
                         if (matchedPageConfig) {
                             return {
                                 ...DEFAULT_AUTOREPLY_CONFIG,
