@@ -148,6 +148,8 @@ const postsChecklistContainer = document.getElementById('postsChecklistContainer
 const btnGenerateCustomPrompt = document.getElementById('btnGenerateCustomPrompt');
 const btnGeneratePromptText = document.getElementById('btnGeneratePromptText');
 const arCustomSystemPrompt = document.getElementById('arCustomSystemPrompt');
+const arFixedDmMessage = document.getElementById('arFixedDmMessage');
+const arFixedDmAllComments = document.getElementById('arFixedDmAllComments');
 
 const btnSaveAutoReplyConfig = document.getElementById('btnSaveAutoReplyConfig');
 const saveConfigStatus = document.getElementById('saveConfigStatus');
@@ -3504,6 +3506,8 @@ async function loadAutoReplyConfigUI(pageId) {
     if (arNiche) arNiche.value = config.niche || '';
     if (arEmailInput) arEmailInput.value = config.email || '';
     if (arCustomSystemPrompt) arCustomSystemPrompt.value = config.customPrompt || '';
+    if (arFixedDmMessage) arFixedDmMessage.value = config.fixedDmMessage || '';
+    if (arFixedDmAllComments) arFixedDmAllComments.checked = config.fixedDmAllComments === true;
     if (arGroqApiKey) arGroqApiKey.value = config.groqApiKey || userConfig.groqApiKey || '';
 
     // تعبئة خانتي الاتصال والواتساب المخصصتين
@@ -3585,6 +3589,8 @@ async function saveAutoReplyConfigUI() {
         email: arEmailInput ? arEmailInput.value.trim() : '',
         socialLinks: collectSocialData(),
         customPrompt: arCustomSystemPrompt ? arCustomSystemPrompt.value.trim() : '',
+        fixedDmMessage: arFixedDmMessage ? arFixedDmMessage.value.trim() : '',
+        fixedDmAllComments: arFixedDmAllComments ? arFixedDmAllComments.checked : false,
         targetAllPosts: isTargetAll,
         targetPostIds: Array.from(currentSelectedTargetPostIds),
         groqApiKey: arGroqApiKey ? arGroqApiKey.value.trim() : (userConfig.groqApiKey || ''),
@@ -3687,6 +3693,8 @@ async function runAutoReplySimulation() {
         email: arEmailInput ? arEmailInput.value.trim() : '',
         socialLinks: collectSocialData(),
         customPrompt: arCustomSystemPrompt ? arCustomSystemPrompt.value.trim() : '',
+        fixedDmMessage: arFixedDmMessage ? arFixedDmMessage.value.trim() : '',
+        fixedDmAllComments: arFixedDmAllComments ? arFixedDmAllComments.checked : false,
         groqApiKey: arGroqApiKey ? arGroqApiKey.value.trim() : (userConfig.groqApiKey || ''),
         likeComment: checkLikeComment ? checkLikeComment.checked : true,
         replyComment: checkReplyComment ? checkReplyComment.checked : true,

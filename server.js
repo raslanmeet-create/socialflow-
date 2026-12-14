@@ -1248,12 +1248,13 @@ app.post('/api/autoreply/test-simulate', async (req, res) => {
         }
 
         const effectiveConfig = config || await getAutoReplyConfig(config?.pageId);
-        const replyResult = await generateAutoReplyWithGroq({
+        const simSenderName = senderName || 'أحمد علي';
+        const replyResult = applyFixedDmMessage(await generateAutoReplyWithGroq({
             postCaption: postCaption || '',
             commentText: commentText.trim(),
             config: effectiveConfig,
-            senderName: senderName || 'أحمد علي'
-        });
+            senderName: simSenderName
+        }), effectiveConfig, simSenderName);
 
         const actions = ['like', 'reply'];
         if (replyResult.sendDm && replyResult.privateMessage) {
@@ -1285,6 +1286,22 @@ app.get('/api/autoreply/logs', async (req, res) => {
         res.status(500).json({ success: false, logs: [] });
     }
 });
+
+// الرسالة الخاصة الثابتة من إعدادات الصفحة: تحل محل رسالة الذكاء الاصطناعي
+// تتبعت للاستفسارات، ولكل التعليقات لو fixedDmAllComments مفعّل. {الاسم} = اسم العميل.
+function applyFixedDmMessage(replyData, config, senderName) {
+    const fixed = (config && typeof config.fixedDmMessage === 'string') ? config.fixedDmMessage.trim() : '';
+    if (!fixed || !replyData || replyData.intent === 'negative') return replyData;
+    if (replyData.intent !== 'inquiry' && config.fixedDmAllComments !== true) return replyData;
+
+    const rawName = (typeof senderName === 'string' ? senderName : '').replace(/[@_.]/g, ' ').trim();
+    const isGeneric = !rawName || rawName.includes('عميل') || /^(user|acc|fb)\d*/i.test(rawName);
+    const nameText = isGeneric ? 'حضرتك' : rawName;
+
+    const message = stripMarkdownForChat(fixed.replace(/\{\s*(الاسم|الإسم|name)\s*\}/gi, nameText)).trim();
+    if (!message) return replyData;
+    return { ...replyData, privateMessage: message, sendDm: true };
+}
 
 // ماسنجر وانستجرام لا يدعمان Markdown: تحويل أي تنسيق لنص عادي حتى لا تظهر النجوم للعميل
 function stripMarkdownForChat(text) {
@@ -2099,6 +2116,9 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
         });
         return;
     }
+
+    // الرسالة الخاصة الثابتة لو المستخدم كاتبها في الإعدادات
+    replyData = applyFixedDmMessage(replyData, config, senderName);
 
     const actionsTaken = [];
 

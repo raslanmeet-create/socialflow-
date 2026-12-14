@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1797283574710">
+    <link rel="stylesheet" href="style.css?v=v_1797288284908">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -973,6 +973,16 @@
                                 <div class="form-group" style="margin-top: 10px;">
                                     <label class="section-label">برومبت النظام المولد (قابلاً للمراجعة والتعديل اليدوي):</label>
                                     <textarea id="arCustomSystemPrompt" rows="6" class="settings-input text-area custom-prompt-textarea" placeholder="سيظهر هنا برومبت النظام المخصص بعد الضغط على الزر أعلاه، ويمكنك تعديله كما تشاء..."></textarea>
+                                </div>
+
+                                <div class="form-group" style="margin-top: 18px;">
+                                    <label class="section-label" for="arFixedDmMessage">📩 رسالة خاصة ثابتة بعد التعليق (اختياري):</label>
+                                    <span class="box-sub" style="display: block; margin-bottom: 8px;">لو كتبت رسالة هنا، هي اللي هتتبعت للعميل في الخاص بعد تعليقه بدل رسالة الذكاء الاصطناعي. اكتب {الاسم} وهيتحط مكانها اسم العميل. سيبها فاضية عشان الذكاء الاصطناعي يكتب الرسالة.</span>
+                                    <textarea id="arFixedDmMessage" rows="6" class="settings-input text-area" placeholder="مثال:&#10;أهلاً {الاسم} 🌸&#10;شكراً لتواصلك مع دوا بلس!&#10;&#10;📲 للطلب عبر واتساب: ...&#10;📞 للاتصال: ..."></textarea>
+                                    <label style="display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; cursor: pointer;">
+                                        <input type="checkbox" id="arFixedDmAllComments">
+                                        <span>ابعتها لكل التعليقات (حتى الشكر والتشجيع)، مش للاستفسارات بس</span>
+                                    </label>
                                 </div>
                             </div>
 
@@ -2462,6 +2472,6 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="app.js?v=v_1797283574710"></script>
+    <script src="app.js?v=v_1797288284908"></script>
 </body>
 </html>
