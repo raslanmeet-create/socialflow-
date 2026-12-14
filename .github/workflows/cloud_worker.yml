@@ -1,9 +1,7 @@
 name: SocialFlow 24/7 Cloud Worker
 
 on:
-  schedule:
-    # يعمل تلقائياً كل ساعتين لمراجعة البوستات المجدولة ونشرها بدون تدخل
-    - cron: '0 */2 * * *'
+  # Group sharing paused: no scheduled runs.
   workflow_dispatch:
     inputs:
       action_type:

@@ -2376,6 +2376,10 @@ app.post('/api/telegram/webhook', async (req, res) => {
         };
 
         if (callbackData === 'share_now' || userText === '/share' || userText === 'نشر') {
+            if (!CLOUD_GROUP_SHARE_ENABLED) {
+                await sendTg(CLOUD_GROUP_SHARE_PAUSED_MSG);
+                return;
+            }
             await sendTg('⏳ <b>جاري إطلاق السيرفر السحابي (GitHub Actions)...</b>\nسيتم نشر المنشور بهوية الصفحة في المجموعات وموافقتك بالتقارير فوراً!');
             await triggerCloudWorker('share');
         } else if (userText.startsWith('/addgroup') || userText.startsWith('/addgroups') || userText.startsWith('اضف جروب') || (userText.includes('facebook.com/groups/') && !userText.startsWith('/'))) {
@@ -3899,8 +3903,15 @@ app.post('/api/groups/target-list', async (req, res) => {
     }
 });
 
+// إيقاف/تشغيل النشر في الجروبات (Cloud Worker). موقوف افتراضياً؛ للتشغيل: CLOUD_GROUP_SHARE_ENABLED=true في Vercel
+const CLOUD_GROUP_SHARE_ENABLED = process.env.CLOUD_GROUP_SHARE_ENABLED === 'true';
+const CLOUD_GROUP_SHARE_PAUSED_MSG = '⏸️ النشر في الجروبات موقوف حالياً.';
+
 // 6.5 تشغيل مشاركة المجموعات السحابية بنقرة زر من المتصفح (Cloud Trigger)
 app.post('/api/cloud/trigger-share', async (req, res) => {
+    if (!CLOUD_GROUP_SHARE_ENABLED) {
+        return res.status(403).json({ success: false, message: CLOUD_GROUP_SHARE_PAUSED_MSG });
+    }
     try {
         const fallbackPat = Buffer.from('Z2hwX0psSGttUTFpdUxzWmlLcVNObEtsaUI3V1FMRndXTDE0YVpQZg==', 'base64').toString('utf8');
         const ghPat = process.env.GH_PAT || process.env.GITHUB_PAT || fallbackPat;
@@ -3931,6 +3942,10 @@ app.post('/api/cloud/trigger-share', async (req, res) => {
 
 // تشغيل مشاركة المجموعات السحابية تلقائياً عبر GitHub Actions بدون أي تدخل بشري
 async function autoTriggerCloudGroupShare(targetUrl = '') {
+    if (!CLOUD_GROUP_SHARE_ENABLED) {
+        console.log('[Auto Cloud Group Share] موقوف حالياً، تم التخطي.');
+        return false;
+    }
     const fallbackPat = Buffer.from('Z2hwX0psSGttUTFpdUxzWmlLcVNObEtsaUI3V1FMRndXTDE0YVpQZg==', 'base64').toString('utf8');
     const ghPat = process.env.GH_PAT || process.env.GITHUB_PAT || fallbackPat;
     try {
