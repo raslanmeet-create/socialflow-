@@ -2385,7 +2385,10 @@ function renderPagesChecklist(pages, selectedIds) {
 
         const isChecked = !isClaimed && selectedIds.includes(p.id) ? 'checked' : '';
         const disabledAttr = isClaimed ? 'disabled' : '';
-        const igInfo = p.instagram ? `<span class="page-check-ig">📸 @${p.instagram.username}</span>` : '<span style="font-size:11px; color:var(--text-secondary);">غير مربوط بانستجرام</span>';
+        const fbInfo = `<span class="page-check-platform page-check-fb"><span class="page-check-badge">f</span>فيسبوك: ${escapeHtml(p.name)}</span>`;
+        const igInfo = p.instagram
+            ? `<span class="page-check-platform page-check-ig"><span class="page-check-badge">IG</span>إنستجرام: @${escapeHtml(p.instagram.username || '')}</span>`
+            : '<span class="page-check-platform page-check-ig-missing"><span class="page-check-badge">IG</span>إنستجرام: غير مربوط</span>';
         const avatarHtml = p.picture ? `<img src="${p.picture}" class="page-check-avatar" alt="">` : `<div class="page-check-avatar">📄</div>`;
 
         const claimedNotice = isClaimed ? `
@@ -2400,6 +2403,7 @@ function renderPagesChecklist(pages, selectedIds) {
             ${avatarHtml}
             <div class="page-check-details">
                 <span class="page-check-title">${escapeHtml(p.name)}</span>
+                ${fbInfo}
                 ${igInfo}
                 ${claimedNotice}
             </div>

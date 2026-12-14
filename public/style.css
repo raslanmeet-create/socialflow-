@@ -2173,11 +2173,51 @@ textarea:focus {
     display: block;
 }
 
-.page-check-ig {
+.page-check-platform {
     font-size: 11px;
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.page-check-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 3px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 800;
+    color: #fff;
+    line-height: 1;
+}
+
+.page-check-fb {
+    color: #4b8cf5;
+}
+
+.page-check-fb .page-check-badge {
+    background: #1877f2;
+}
+
+.page-check-ig {
     color: #e1306c;
-    margin-top: 2px;
-    display: block;
+}
+
+.page-check-ig .page-check-badge {
+    background: linear-gradient(45deg, #f58529, #dd2a7b, #8134af);
+}
+
+.page-check-ig-missing {
+    color: var(--text-secondary);
+}
+
+.page-check-ig-missing .page-check-badge {
+    background: var(--text-secondary);
+    opacity: 0.6;
 }
 
 /* حقول Cloudinary */
