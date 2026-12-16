@@ -4615,6 +4615,11 @@ function renderGroupSharePages() {
             }).join('');
             groupsBlock = `
                 <div style="margin: 8px 0 4px 26px; padding: 10px; border: 1px solid var(--border-color, rgba(128,128,128,0.25)); border-radius: 10px;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 10px;">
+                        <span>📲 تيليجرام الصفحة:</span>
+                        <input type="text" class="settings-input gs-tg-chat" data-page="${pid}" value="${escapeHtml(p.telegramChatId || '')}" placeholder="Chat ID (فاضي = تيليجرام الحساب)" style="width: 210px; padding: 5px 8px; font-size: 12px;">
+                        <input type="password" class="settings-input gs-tg-bot" data-page="${pid}" placeholder="${p.telegramBotSet ? 'توكن بوت محفوظ (سيبه فاضي)' : 'توكن بوت مختلف (اختياري)'}" style="width: 210px; padding: 5px 8px; font-size: 12px;" autocomplete="off">
+                    </div>
                     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px;">
                         <span style="flex: 1; min-width: 200px;">${status}</span>
                         <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="requestGroupShareScan('${pid}')" ${pending ? 'disabled' : ''}>🔄 تحديث قائمة الجروبات</button>
@@ -4729,6 +4734,13 @@ async function saveGroupSharePagesUI() {
         if (boxes.length > 0) selectedGroupsByPage[p.id] = Array.from(boxes).filter(c => c.checked).map(c => c.value);
     });
 
+    const pageTelegram = {};
+    document.querySelectorAll('.gs-tg-chat').forEach(inp => {
+        const pid = inp.dataset.page;
+        const bot = document.querySelector(`.gs-tg-bot[data-page="${CSS.escape(pid)}"]`);
+        pageTelegram[pid] = { chatId: inp.value.trim(), botToken: bot ? bot.value.trim() : '' };
+    });
+
     if (btn) btn.disabled = true;
     try {
         const res = await fetch('/api/group-share/settings', {
@@ -4736,6 +4748,7 @@ async function saveGroupSharePagesUI() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 userId: currentAuthUser.id,
+                pageTelegram,
                 enabledPageIds,
                 groupsPerPost: Number(countInput ? countInput.value : 8),
                 showBrowser: showBrowser ? showBrowser.checked : false,

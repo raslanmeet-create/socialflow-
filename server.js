@@ -3865,7 +3865,9 @@ app.get('/api/group-share/settings', async (req, res) => {
                     selectedGroups: Array.isArray(pg.selected) ? pg.selected : [],
                     scannedAt: pg.scannedAt || null,
                     scanError: pg.scanError || null,
-                    scanRequestedAt: scanRequests[id] || null
+                    scanRequestedAt: scanRequests[id] || null,
+                    telegramChatId: (share.pageTelegram && share.pageTelegram[id] && share.pageTelegram[id].chatId) || '',
+                    telegramBotSet: Boolean(share.pageTelegram && share.pageTelegram[id] && share.pageTelegram[id].botToken)
                 };
             });
         res.json({
@@ -3881,7 +3883,7 @@ app.get('/api/group-share/settings', async (req, res) => {
 
 app.post('/api/group-share/settings', async (req, res) => {
     try {
-        const { userId, enabledPageIds, groupsPerPost, showBrowser, selectedGroupsByPage, scanPageId } = req.body || {};
+        const { userId, enabledPageIds, groupsPerPost, showBrowser, selectedGroupsByPage, scanPageId, pageTelegram } = req.body || {};
         if (!userId || !supabaseAdmin) {
             return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول.' });
         }
@@ -3926,8 +3928,21 @@ app.post('/api/group-share/settings', async (req, res) => {
             }
         }
 
+        // تيليجرام خاص بكل صفحة (فاضي = تيليجرام الحساب). توكن فاضي = نسيب القديم
+        const pageTg = { ...(prevShare.pageTelegram || {}) };
+        if (pageTelegram && typeof pageTelegram === 'object') {
+            for (const [pid, t] of Object.entries(pageTelegram)) {
+                if (!ownIds.has(String(pid)) || !t) continue;
+                const chatId = String(t.chatId || '').trim().slice(0, 64);
+                if (!chatId) { delete pageTg[String(pid)]; continue; }
+                const botToken = String(t.botToken || '').trim().slice(0, 200) || (pageTg[String(pid)] && pageTg[String(pid)].botToken) || '';
+                pageTg[String(pid)] = { chatId, botToken };
+            }
+        }
+
         cfg.group_share = {
             ...prevShare,
+            pageTelegram: pageTg,
             enabledPageIds: cleanIds,
             groupsPerPost: count,
             showBrowser: showBrowser === true,

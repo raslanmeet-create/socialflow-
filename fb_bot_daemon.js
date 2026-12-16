@@ -384,6 +384,50 @@ function getSupabaseForBot() {
 
 let pendingGroupScans = [];
 
+// تيليجرام الصفحة: الخاص بيها لو اتحدد في الموقع، وإلا تيليجرام الحساب، وإلا تيليجرام الجهاز (null)
+function resolvePageTelegram(share, accCfg, pageId) {
+    const own = share.pageTelegram && share.pageTelegram[pageId];
+    const accTg = accCfg && accCfg.telegram;
+    const accBot = accTg && accTg.enabled !== false ? (accTg.botToken || '') : '';
+    const accChat = accTg && accTg.enabled !== false ? (accTg.chatId || '') : '';
+    if (own && own.chatId) return { chatId: String(own.chatId), botToken: own.botToken || accBot || null };
+    if (accBot && accChat) return { chatId: accChat, botToken: accBot };
+    return null;
+}
+
+// توكن الصفحة عشان نجيب روابط المشاركات من فيسبوك (من توكن صاحب الحساب في الموقع)
+const pageTokenCache = new Map();
+async function getPageTokenForBot(pageId, userId) {
+    const hit = pageTokenCache.get(pageId);
+    if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.token;
+    const sb = getSupabaseForBot();
+    if (!sb || !userId) return null;
+    try {
+        const { data: row } = await sb.from('user_profiles').select('meta_access_token, selected_pages').eq('id', userId).maybeSingle();
+        let token = null;
+        if (row && row.meta_access_token) {
+            const r = await fetch('https://graph.facebook.com/v21.0/' + pageId + '?fields=access_token', { headers: { Authorization: 'Bearer ' + String(row.meta_access_token).trim() } });
+            const d = await r.json();
+            token = d.access_token || null;
+        }
+        if (!token && row) {
+            const p = (row.selected_pages || []).find(x => String(x && x.id) === String(pageId));
+            token = (p && p.access_token) || null;
+        }
+        if (token) pageTokenCache.set(pageId, { token, at: Date.now() });
+        return token;
+    } catch (e) {
+        return null;
+    }
+}
+
+function getGraphPostId(post) {
+    const fbPostId = post.publishResults?.facebook?.feed?.post_id || post.publishResults?.facebook?.post_id || post.publishResults?.facebook?.id || post.publishResults?.facebook?.feed?.id;
+    if (!fbPostId || !post.pageId) return null;
+    const cleanId = String(fbPostId).includes('_') ? String(fbPostId).split('_')[1] : String(fbPostId);
+    return /^\d+$/.test(cleanId) ? post.pageId + '_' + cleanId : null;
+}
+
 async function syncGroupShareSettingsFromSite() {
     try {
         const sb = getSupabaseForBot();
@@ -423,7 +467,8 @@ async function syncGroupShareSettingsFromSite() {
                     enabled,
                     userId: acc.id,
                     groupsPerPost: share.groupsPerPost || 8,
-                    selectedGroups: Array.isArray(pg.selected) ? pg.selected : []
+                    selectedGroups: Array.isArray(pg.selected) ? pg.selected : [],
+                    telegram: resolvePageTelegram(share, acc.auto_reply_config, id)
                 };
                 const prev = pagesById.get(id);
                 if (!prev || (!prev.enabled && enabled)) pagesById.set(id, entry);
@@ -592,6 +637,8 @@ async function checkAndSharePendingPosts() {
                     hook: postContent,
                     pageCfg,
                     selectedGroups: pageCfg && Array.isArray(pageCfg.selectedGroups) ? pageCfg.selectedGroups : [],
+                    graphPostId: getGraphPostId(targetPost),
+                    pageToken: pageCfg ? await getPageTokenForBot(String(pageCfg.id), pageCfg.userId) : null,
                     targetCount: pageCfg && pageCfg.groupsPerPost ? pageCfg.groupsPerPost : undefined
                 });
 

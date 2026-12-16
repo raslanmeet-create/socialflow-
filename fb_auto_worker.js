@@ -38,8 +38,8 @@ const HISTORY_PATH = path.join(__dirname, 'share_history.json');
 const ROTATION_STATE_PATH = path.join(__dirname, 'group_rotation_state.json');
 
 const isClient = Boolean(clientCfg.client_id);
-const BOT_TOKEN = clientCfg.telegram_bot_token || (!isClient ? (process.env.TELEGRAM_BOT_TOKEN || '8946209406:AAFBRxNoA-bqkymvDddkOik2I6QUjMvRaa8') : '');
-const CHAT_ID = clientCfg.telegram_chat_id || (!isClient ? (process.env.TELEGRAM_CHAT_ID || '1077637435') : '');
+const BOT_TOKEN_DEFAULT = clientCfg.telegram_bot_token || (!isClient ? (process.env.TELEGRAM_BOT_TOKEN || '8946209406:AAFBRxNoA-bqkymvDddkOik2I6QUjMvRaa8') : '');
+const CHAT_ID_DEFAULT = clientCfg.telegram_chat_id || (!isClient ? (process.env.TELEGRAM_CHAT_ID || '1077637435') : '');
 const GROQ_API_KEY = (!isClient ? (process.env.GROQ_API_KEY || '') : '') || clientCfg.groq_api_key || '';
 const PAGE_NAME = clientCfg.page_name || (!isClient ? 'Raslans Marketing - رسلان للتسويق' : 'صفحتك على فيسبوك');
 
@@ -95,7 +95,12 @@ function abortCurrentSharing() {
     }
 }
 
+// تيليجرام الصفحة الحالية (لو الصفحة ليها تيليجرام خاص بيها من الموقع)، وإلا تيليجرام الحساب/الجهاز
+let activeTelegram = null;
+
 async function sendTelegramAlert(text) {
+    const BOT_TOKEN = (activeTelegram && activeTelegram.botToken) || BOT_TOKEN_DEFAULT;
+    const CHAT_ID = (activeTelegram && activeTelegram.chatId) || CHAT_ID_DEFAULT;
     if (!BOT_TOKEN || !CHAT_ID) {
         console.log('[Telegram Alert Skipped]: لم يتم ضبط توكن البوت أو معرف الدردشة في إعدادات العميل.');
         return false;
@@ -787,6 +792,8 @@ async function shareToGroups(post) {
     const isDryRun = Boolean(post.dryRun);
     console.log(`\n======================================================`);
     activePage = normalizePageCfg(post.pageCfg);
+    activeTelegram = (post.pageCfg && post.pageCfg.telegram) || null;
+    const reportedShareIds = new Set();
     console.log(`🚀 بدء المشاركة الرسمية في المجموعات باسم (${activePage.name})${isDryRun ? ' [وضع اختبار غير منشور]' : ''}...`);
     console.log(`📌 رابط المنشور الأصلي: ${post.url}`);
     console.log(`======================================================\n`);
@@ -1203,6 +1210,9 @@ async function shareToGroups(post) {
                 const realGroupUrl = capturedGroupUrl
                     || knownGroupUrlMap.get(finalNormalized)
                     || `https://www.facebook.com/groups/search/?q=${encodeURIComponent(finalGroupName)}`;
+                // رابط المنشور الحقيقي في الجروب من فيسبوك نفسه (المشاركات اللي على البوست الأصلي)
+                const graphLink = await fetchLatestGroupShareLink(post, reportedShareIds);
+                if (graphLink) postPermalink = graphLink;
                 const groupTrackingLink = postPermalink || realGroupUrl;
 
                 if (postPermalink) {
@@ -1233,6 +1243,8 @@ async function shareToGroups(post) {
                 const singleProgressMsg = `✅ <b>[${successCount}/${TARGET_SUCCESS_COUNT}] تم النشر بنجاح!</b>\n` +
                     `━━━━━━━━━━━━━━━━━━━━\n` +
                     `👥 <b>المجموعة:</b> ${finalGroupName}\n` +
+                    (postPermalink ? `🔗 <b>المنشور في الجروب:</b> ${postPermalink}${/pending_posts/.test(postPermalink) ? ' (مستني موافقة أدمن الجروب)' : ''}\n` : `🔗 <b>الجروب:</b> ${realGroupUrl}\n`) +
+                    `📄 <b>المنشور الأصلي:</b> ${targetPostUrl}\n` +
                     `🏢 <b>الناشر:</b> ${activePage.name}\n` +
                     `🎯 <b>حالة التقدم:</b> (${successCount} من ${TARGET_SUCCESS_COUNT} مجموعات ناجحة)\n` +
                     `⏰ <b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG')}\n` +
@@ -1320,7 +1332,7 @@ async function shareToGroups(post) {
         fs.writeFileSync(HISTORY_PATH, JSON.stringify(history.slice(0, 100), null, 2), 'utf8');
     } catch (e) {}
 
-    const groupsList = sharedGroupNames.map((g, idx) => `${idx + 1}️⃣ ${g.name}`).join('\n');
+    const groupsList = sharedGroupNames.map((g, idx) => `${idx + 1}️⃣ ${g.name}\n${g.postUrl || g.groupUrl}`).join('\n') + `\n\n📄 <b>المنشور الأصلي:</b> ${targetPostUrl}`;
 
     const finalReportMsg = `🎉 <b>انتهيت من مهمة النشر بنجاح 100%!</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
@@ -1336,9 +1348,29 @@ async function shareToGroups(post) {
     return { success: true, count: successCount, attempts: attemptCount, groups: sharedGroupNames, headline };
 }
 
+// يجيب رابط آخر مشاركة للبوست في جروب من Graph API (محتاج توكن الصفحة ورقم البوست)
+async function fetchLatestGroupShareLink(post, reported) {
+    if (!post || !post.pageToken || !post.graphPostId) return null;
+    for (let i = 0; i < 4; i++) {
+        await new Promise(r => setTimeout(r, i === 0 ? 4000 : 6000));
+        try {
+            const res = await fetch('https://graph.facebook.com/v21.0/' + post.graphPostId + '/sharedposts?fields=id,permalink_url,created_time&limit=25', {
+                headers: { Authorization: 'Bearer ' + post.pageToken }
+            });
+            const data = await res.json();
+            const fresh = (data.data || [])
+                .filter(x => x.permalink_url && !reported.has(x.id))
+                .sort((a, b) => new Date(b.created_time) - new Date(a.created_time))[0];
+            if (fresh) { reported.add(fresh.id); return fresh.permalink_url; }
+        } catch (e) {}
+    }
+    return null;
+}
+
 // قراءة كل الجروبات اللي الصفحة منضمة ليها (من نافذة "مشاركة في مجموعة") من غير ما ينشر حاجة
 async function scanPageGroups(pageCfg) {
     activePage = normalizePageCfg(pageCfg);
+    activeTelegram = (pageCfg && pageCfg.telegram) || null;
     const puppeteer = await getPuppeteer();
     const browser = await puppeteer.launch({
         executablePath: CHROME_PATH,
