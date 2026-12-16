@@ -229,9 +229,11 @@ async function ensurePageProfileActive(page) {
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
             await page.goto(activePage.url, { waitUntil: 'domcontentloaded', timeout: 35000 });
-            await new Promise(r => setTimeout(r, 4000));
+            await page.waitForSelector('div[role="article"], div[role="feed"]', { timeout: 6000 }).catch(() => {});
+            await new Promise(r => setTimeout(r, 1500));
             if (!(await findSwitchPrompt())) {
                 if (attempt > 1) console.log(`✅ تم التبديل بنجاح لهوية صفحة ${activePage.name}!`);
+                page._sfJustLanded = true; // إحنا على الصفحة بالفعل: البحث عن البوست مش محتاج يفتحها تاني
                 return true; // مفيش زرار تبديل = إحنا بالفعل بنتصرف كالصفحة
             }
             console.log(`🔄 جاري التبديل لهوية الصفحة التجارية (${activePage.name})... محاولة ${attempt}`);
@@ -412,9 +414,13 @@ function buildKnownGroupUrlMap() {
 // الانتقال النظيف إلى صفحة Raslans Marketing وإيجاد زر المشاركة للمنشور المستهدف (يدعم العربية والإنجليزية وعداد المشاركات)
 async function findAndClickPostShareButton(page, targetPostUrl, postText) {
     const targetPageUrl = activePage.url;
-    if (!page._sfLandedUrl || !page.url().startsWith(page._sfLandedUrl)) {
+    if (page._sfJustLanded) {
+        page._sfJustLanded = false;
+        page._sfLandedUrl = page.url().split('#')[0];
+    } else if (!page._sfLandedUrl || !page.url().startsWith(page._sfLandedUrl)) {
         await page.goto(targetPageUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
-        await new Promise(r => setTimeout(r, 4000));
+        await page.waitForSelector('div[role="article"], div[role="feed"]', { timeout: 6000 }).catch(() => {});
+        await new Promise(r => setTimeout(r, 1500));
         page._sfLandedUrl = page.url().split('#')[0];
     } else {
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
@@ -431,7 +437,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
         }
         window.scrollTo(0, 0);
     });
-    await new Promise(r => setTimeout(r, 2200));
+    await new Promise(r => setTimeout(r, 900));
 
     const scrollTargets = [0, 450, 950, 1550, 2200];
     let shareCoords = null;
@@ -648,7 +654,7 @@ async function discoverLivePickerGroups(page) {
             if (scrollables.length > 0) {
                 const sc = scrollables[0];
                 scInfo = { scrollTop: sc.scrollTop, scrollHeight: sc.scrollHeight };
-                sc.scrollTop += 450;
+                sc.scrollTop += 400;
             }
             return { found: true, rows, scInfo };
         });
@@ -661,7 +667,7 @@ async function discoverLivePickerGroups(page) {
                 discovered.push({ name: r.name, normalizedName: norm, badge: r.badge });
             }
         }
-        await new Promise(r => setTimeout(r, 600));
+        await new Promise(r => setTimeout(r, 350));
         if (discovered.length === 0 && step < 10) {
             continue;
         }

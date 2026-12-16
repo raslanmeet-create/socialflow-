@@ -316,6 +316,69 @@ function getValidPostUrl(post) {
     return post.postUrl || pageBase;
 }
 
+// 3.9 👀 مراقبة الصفحات المفعّلة: أي بوست يتنشر على الصفحة من فيسبوك مباشرة يدخل نفس طابور المشاركة
+const PAGE_WATCH_STATE = path.join(__dirname, 'page_watch_state.json');
+let lastPageWatchAt = 0;
+
+async function watchPagesForExternalPosts() {
+    if (Date.now() - lastPageWatchAt < 60 * 1000) return; // مرة كل دقيقة
+    lastPageWatchAt = Date.now();
+    try {
+        const pages = loadEnabledPages();
+        if (pages.length === 0) return;
+        let state = {};
+        try { state = JSON.parse(fs.readFileSync(PAGE_WATCH_STATE, 'utf8')); } catch (e) {}
+        let posts = [];
+        try { posts = JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8')); } catch (e) {}
+
+        // أرقام بوستات فيسبوك اللي الموقع نشرها أو اللي اتسجلت قبل كده (عشان مانكررش)
+        const known = new Set();
+        for (const p of posts) {
+            const gid = getGraphPostId(p);
+            if (gid) known.add(gid);
+            if (p.externalGraphId) known.add(p.externalGraphId);
+        }
+
+        let added = 0;
+        for (const pg of pages) {
+            const pid = String(pg.id);
+            // أول مرة نشوف الصفحة: نبدأ من دلوقتي (مش هنشارك بوستات قديمة)
+            if (!state[pid]) { state[pid] = { since: new Date().toISOString() }; continue; }
+            const token = await getPageTokenForBot(pid, pg.userId);
+            if (!token) continue;
+            const res = await fetch('https://graph.facebook.com/v21.0/' + pid + '/posts?fields=id,message,created_time,permalink_url&limit=10', { headers: { Authorization: 'Bearer ' + token } });
+            const data = await res.json();
+            if (!Array.isArray(data.data)) continue;
+            const since = new Date(state[pid].since).getTime();
+            for (const fp of data.data) {
+                const created = new Date(fp.created_time).getTime();
+                if (created <= since) continue;
+                if (Date.now() - created < 90 * 1000) continue; // نسيب فرصة لموقعنا يسجّل بوسته الأول
+                if (known.has(fp.id)) continue;
+                known.add(fp.id);
+                posts.unshift({
+                    id: 'fb_' + fp.id,
+                    externalGraphId: fp.id,
+                    source: 'facebook',
+                    status: 'PUBLISHED',
+                    pageId: pid,
+                    content: fp.message || '',
+                    publishedAt: fp.created_time,
+                    createdAt: fp.created_time,
+                    postUrl: fp.permalink_url,
+                    publishResults: { facebook: { id: fp.id } }
+                });
+                added++;
+                console.log(`👀 [Page Watch] بوست جديد اتنشر على ${pg.name} من بره الموقع: ${fp.id}`);
+            }
+        }
+        if (added > 0) fs.writeFileSync(POSTS_FILE, JSON.stringify(posts, null, 2), 'utf8');
+        fs.writeFileSync(PAGE_WATCH_STATE, JSON.stringify(state, null, 2), 'utf8');
+    } catch (e) {
+        console.warn('[Page Watch] تعذر فحص بوستات الصفحات:', e.message);
+    }
+}
+
 // 4. 🔄 مزامنة المنشورات من السيرفر السحابي (Supabase عبر API)
 async function syncPostsFromCloud() {
     try {
@@ -556,7 +619,7 @@ async function checkAndSharePendingPosts() {
     await syncGroupShareSettingsFromSite();
     if (pendingGroupScans.length > 0) {
         isProcessing = true;
-        try { await runPendingGroupScans(); } finally { isProcessing = false; }
+        try { while (pendingGroupScans.length > 0) await runPendingGroupScans(); } finally { isProcessing = false; }
         return;
     }
     if (!isGroupSharingEnabled()) {
@@ -565,6 +628,8 @@ async function checkAndSharePendingPosts() {
 
     // مزامنة أحدث حالة من السحابة أولاً
     await syncPostsFromCloud();
+    // البوستات اللي اتنشرت على الصفحة من فيسبوك مباشرة (بره الموقع)
+    await watchPagesForExternalPosts();
 
     if (!fs.existsSync(POSTS_FILE)) return;
 
