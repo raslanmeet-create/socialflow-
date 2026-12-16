@@ -99,6 +99,10 @@ function abortCurrentSharing() {
 let activeTelegram = null;
 
 async function sendTelegramAlert(text) {
+    if (activeTelegram && activeTelegram.disabled) {
+        console.log('[Telegram] الصفحة دي مالهاش تيليجرام، الإشعار ماتبعتش.');
+        return false;
+    }
     const BOT_TOKEN = (activeTelegram && activeTelegram.botToken) || BOT_TOKEN_DEFAULT;
     const CHAT_ID = (activeTelegram && activeTelegram.chatId) || CHAT_ID_DEFAULT;
     if (!BOT_TOKEN || !CHAT_ID) {
@@ -208,43 +212,50 @@ async function generateViralHookWithGroq(postCaption) {
 }
 
 // دالة التأكد من تفعيل الملف الشخصي للصفحة التجارية النشطة
+// التبديل لهوية الصفحة، مع التأكد إن التبديل حصل فعلاً (لو فشل منكملش عشان مانشرش باسم صفحة تانية)
 async function ensurePageProfileActive(page) {
-    try {
-        await page.goto(activePage.url, { waitUntil: 'domcontentloaded', timeout: 35000 });
-        await new Promise(r => setTimeout(r, 3500));
-
-        const needsSwitch = await page.evaluate(() => {
-            const btns = Array.from(document.querySelectorAll('div[role="button"]'));
-            const btn = btns.find(b => {
-                const aria = b.getAttribute('aria-label') || '';
-                const txt = (b.innerText || '').trim();
-                return aria === 'تبديل الآن' || txt === 'تبديل الآن' || aria === 'تبديل' || txt === 'تبديل';
-            });
-            if (btn) {
-                btn.click();
-                return true;
-            }
-            return false;
+    const findSwitchPrompt = () => page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll('div[role="button"]'));
+        const b = btns.find(x => {
+            const aria = (x.getAttribute('aria-label') || '').trim();
+            const txt = (x.innerText || '').trim();
+            return /^تبديل إلى صفحة/.test(aria) || /^Switch to/.test(aria) || txt === 'تبديل الآن' || aria === 'تبديل الآن' || txt === 'تبديل' || txt === 'Switch now' || txt === 'Switch';
         });
+        if (!b) return false;
+        b.setAttribute('data-sf-switch', '1');
+        return true;
+    });
 
-        if (needsSwitch) {
-            console.log(`🔄 جاري التبديل لهوية الصفحة التجارية (${activePage.name})...`);
-            await new Promise(r => setTimeout(r, 2500));
-            await page.evaluate((pageName) => {
-                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                const sDialog = dialogs.find(d => (d.innerText || '').includes('تبديل الملفات الشخصية') || (d.innerText || '').includes('بدّل إلى ' + pageName) || (d.innerText || '').includes('Switch profiles'));
-                if (sDialog) {
-                    const btns = Array.from(sDialog.querySelectorAll('div[role="button"], div[tabindex="0"]'));
-                    const switchBtn = btns.find(b => ['تبديل', 'Switch'].includes((b.innerText || '').trim()));
-                    if (switchBtn) switchBtn.click();
-                }
-            }, activePage.name);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            await page.goto(activePage.url, { waitUntil: 'domcontentloaded', timeout: 35000 });
+            await new Promise(r => setTimeout(r, 4000));
+            if (!(await findSwitchPrompt())) {
+                if (attempt > 1) console.log(`✅ تم التبديل بنجاح لهوية صفحة ${activePage.name}!`);
+                return true; // مفيش زرار تبديل = إحنا بالفعل بنتصرف كالصفحة
+            }
+            console.log(`🔄 جاري التبديل لهوية الصفحة التجارية (${activePage.name})... محاولة ${attempt}`);
+            await page.evaluate(() => { const b = document.querySelector('[data-sf-switch="1"]'); if (b) b.click(); });
+            // مستني نافذة "تبديل الملفات الشخصية" وندوس تبديل جواها
+            for (let w = 0; w < 8; w++) {
+                await new Promise(r => setTimeout(r, 700));
+                const done = await page.evaluate(() => {
+                    const dlg = Array.from(document.querySelectorAll('div[role="dialog"]')).find(d => /تبديل الملفات الشخصية|Switch profiles|بدِّل إلى|بدّل إلى|Switch to/.test(d.innerText || ''));
+                    if (!dlg) return false;
+                    const btn = Array.from(dlg.querySelectorAll('div[role="button"]')).find(x => ['تبديل', 'Switch'].includes(((x.getAttribute('aria-label') || x.innerText) || '').trim()));
+                    if (!btn) return false;
+                    btn.click();
+                    return true;
+                });
+                if (done) break;
+            }
             await new Promise(r => setTimeout(r, 6000));
-            console.log(`✅ تم التبديل بنجاح لهوية صفحة ${activePage.name}!`);
+        } catch (e) {
+            console.warn('Profile switch note:', e.message);
         }
-    } catch (e) {
-        console.warn('Profile check note:', e.message);
     }
+    console.warn(`⚠️ تعذر التبديل لهوية صفحة ${activePage.name}.`);
+    return false;
 }
 
 // تطبيع أسماء المجموعات (إزالة الرموز الخفية وتوحيد المسافات) للمقارنة الدقيقة بدون خلط بين الأسماء المتشابهة
@@ -454,11 +465,21 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
                 });
             }
 
-            if (!matchedArt) {
+            if (!matchedArt && (targetUrl || postText)) {
                 matchedArt = articles.find(art => {
                     const t = (art.innerText || '').trim();
                     return t.includes(pageName) && (t.includes('س') || t.includes('د') || t.includes('SocialBot'));
                 });
+            }
+
+            // قراءة الجروبات بس (من غير بوست معيّن): أي بوست على الصفحة فيه زرار مشاركة
+            if (!matchedArt && !targetUrl && !postText) {
+                matchedArt = articles.find(art => Array.from(art.querySelectorAll('div[role="button"]')).some(b => {
+                    const a = (b.getAttribute('aria-label') || '').toLowerCase();
+                    const t = (b.innerText || '').trim();
+                    if (a.includes('who shared') || a.includes('عرض المشاركات') || a.includes('أشخاص')) return false;
+                    return t === 'مشاركة' || t === 'Share' || a.includes('شارك') || a.includes('مشاركة') || a.includes('share');
+                }));
             }
 
             if (!matchedArt) return false;
@@ -842,7 +863,7 @@ async function shareToGroups(post) {
     await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0');
 
     // 3. ضمان التصرف كهوية الصفحة التجارية Raslans Marketing
-    await ensurePageProfileActive(page);
+    const switchedOk = await ensurePageProfileActive(page);
 
     // لو بروفايل البوت مش مسجّل دخول فيسبوك: نوقف فوراً ونبلّغ بدل ما نحاول على الفاضي
     const loggedOut = await page.evaluate(() =>
@@ -857,6 +878,12 @@ async function shareToGroups(post) {
         console.warn('⚠️ بروفايل البوت مش مسجّل دخول فيسبوك. تم الإيقاف.');
         await sendTelegramAlert(msg);
         return { success: false, count: 0, error: 'NOT_LOGGED_IN' };
+    }
+    if (!switchedOk) {
+        try { await browser.close(); } catch (e) {}
+        activeBrowser = null;
+        await sendTelegramAlert(`⚠️ <b>ماقدرتش أتحوّل لهوية صفحة ${activePage.name}</b>\nالبوست ماتشاركش في الجروبات عشان مايتنشرش باسم صفحة تانية.\nاتأكد إن حسابك أدمن على الصفحة.`);
+        return { success: false, count: 0, error: 'SWITCH_FAILED' };
     }
 
     let successCount = 0;
@@ -1384,16 +1411,19 @@ async function scanPageGroups(pageCfg) {
         const page = await browser.newPage();
         await page.setViewport({ width: 1440, height: 950 });
         await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0');
-        await ensurePageProfileActive(page);
+        const switchedOk = await ensurePageProfileActive(page);
 
         const loggedOut = await page.evaluate(() =>
             Boolean(document.querySelector('input[name="email"], input[name="pass"], form[action*="login"]'))
         ).catch(() => false);
         if (loggedOut) return { success: false, error: 'NOT_LOGGED_IN', groups: [] };
+        if (!switchedOk) return { success: false, error: 'SWITCH_FAILED', groups: [] };
 
+        let shareWindowOpened = false;
         for (let attempt = 1; attempt <= 3; attempt++) {
             const clicked = await findAndClickPostShareButton(page, null, null);
             if (!clicked) continue;
+            shareWindowOpened = true;
             const opened = await openGroupPickerFromShareMenu(page);
             if (!opened) { await page.keyboard.press('Escape'); continue; }
             const groups = await discoverLivePickerGroups(page);
@@ -1402,7 +1432,8 @@ async function scanPageGroups(pageCfg) {
                 return { success: true, groups: groups.map(g => ({ name: g.name, privacy: g.badge || '' })) };
             }
         }
-        return { success: false, error: 'PICKER_NOT_FOUND', groups: [] };
+        // فيسبوك مش بيظهر خيار "مجموعة" في المشاركة لو الصفحة مش منضمة لأي جروب
+        return { success: false, error: shareWindowOpened ? 'NO_GROUPS_JOINED' : 'NO_POST_TO_SHARE', groups: [] };
     } finally {
         try { await browser.close(); } catch (e) {}
         activeBrowser = null;

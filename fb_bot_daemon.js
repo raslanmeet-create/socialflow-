@@ -387,13 +387,10 @@ let lastBotHeartbeatAt = 0;
 
 // تيليجرام الصفحة: الخاص بيها لو اتحدد في الموقع، وإلا تيليجرام الحساب، وإلا تيليجرام الجهاز (null)
 function resolvePageTelegram(share, accCfg, pageId) {
+    // كل صفحة ليها تيليجرام خاص بيها بس: من غيره مفيش إشعارات للصفحة (مافيش رجوع لتيليجرام تاني)
     const own = share.pageTelegram && share.pageTelegram[pageId];
-    const accTg = accCfg && accCfg.telegram;
-    const accBot = accTg && accTg.enabled !== false ? (accTg.botToken || '') : '';
-    const accChat = accTg && accTg.enabled !== false ? (accTg.chatId || '') : '';
-    if (own && own.chatId) return { chatId: String(own.chatId), botToken: own.botToken || accBot || null };
-    if (accBot && accChat) return { chatId: accChat, botToken: accBot };
-    return null;
+    if (own && own.chatId && own.botToken) return { chatId: String(own.chatId), botToken: own.botToken };
+    return { disabled: true };
 }
 
 // توكن الصفحة عشان نجيب روابط المشاركات من فيسبوك (من توكن صاحب الحساب في الموقع)

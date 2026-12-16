@@ -2225,9 +2225,8 @@ app.post('/api/group-share/test-telegram', async (req, res) => {
         if (!page) return res.status(400).json({ success: false, message: 'الصفحة دي مش مربوطة بحسابك.' });
 
         const saved = userRow?.auto_reply_config?.group_share?.pageTelegram?.[String(pageId)] || {};
-        const acc = userRow?.auto_reply_config?.telegram || {};
-        const useChat = String(chatId || saved.chatId || acc.chatId || '').trim();
-        const useBot = String(botToken || saved.botToken || acc.botToken || '').trim();
+        const useChat = String(chatId || saved.chatId || '').trim();
+        const useBot = String(botToken || saved.botToken || '').trim();
         if (!useChat || !useBot) {
             return res.status(400).json({ success: false, message: 'حط Chat ID وتوكن البوت للصفحة الأول.' });
         }

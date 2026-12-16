@@ -4643,10 +4643,13 @@ function gsRenderTabs() {
     let status;
     if (pending) status = '⏳ البوت اللي على جهازك بيقرا الجروبات اللي الصفحة منضمة ليها... (أقل من دقيقة لو الجهاز شغال)';
     else if (p.scanError === 'NOT_LOGGED_IN') status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. شغّل login_bot.bat من فولدر المشروع وسجّل دخول، وبعدين دوس تحديث.';
+    else if (p.scanError === 'NO_GROUPS_JOINED') status = 'ℹ️ الصفحة دي مش منضمة لأي جروب. انضم بالصفحة لجروبات من فيسبوك، وبعدين دوس تحديث.';
+    else if (p.scanError === 'NO_POST_TO_SHARE') status = 'ℹ️ مالقيتش بوست على الصفحة أفتح منه المشاركة. انشر بوست واحد على الأقل، وبعدين دوس تحديث.';
     else if (p.scanError) status = '⚠️ تعذر قراءة الجروبات آخر مرة. دوس تحديث تاني.';
     else status = `✓ ${avail.length} جروب الصفحة منضمة ليهم · آخر تحديث ${new Date(p.scannedAt).toLocaleString('ar-EG')}`;
 
-    const tgHint = groupShareMeta.accountTelegramSet ? 'فاضي = نفس تيليجرام الحساب' : 'لازم تحط Chat ID للصفحة';
+    const tgHint = 'Chat ID';
+    const tgLinked = Boolean(p.telegramChatId && (p.telegramBotSet || p._botDraft));
     const rows = avail.map(g => {
         const name = typeof g === 'string' ? g : g.name;
         const privacy = typeof g === 'string' ? '' : (g.privacy || '');
@@ -4659,7 +4662,7 @@ function gsRenderTabs() {
 
     body.innerHTML = `
         <div class="gs-box" id="gsTgBox">
-            <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">📲 تيليجرام الصفحة</div>
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">📲 تيليجرام الصفحة ${tgLinked ? '<span style="font-size: 11px; color: #10b981;">✓ مربوط</span>' : '<span style="font-size: 11px; color: #f59e0b;">مش مربوط: الصفحة دي مش هيوصلها إشعارات</span>'}</div>
             <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
                 <input type="text" id="gsTgChat" class="settings-input" value="${escapeHtml(p.telegramChatId || '')}" placeholder="Chat ID (${tgHint})" style="flex: 1; min-width: 180px; padding: 6px 10px; font-size: 13px;" oninput="gsTgChanged()">
                 <input type="password" id="gsTgBot" class="settings-input" value="${escapeHtml(p._botDraft || '')}" placeholder="${p.telegramBotSet ? 'توكن بوت محفوظ (سيبه فاضي)' : 'توكن البوت'}" style="flex: 1; min-width: 180px; padding: 6px 10px; font-size: 13px;" autocomplete="off" oninput="gsTgChanged()">
