@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1797414823009">
+    <link rel="stylesheet" href="style.css?v=v_1797415447753">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -1177,20 +1177,17 @@
             <!-- شبكة التخطيط الرئيسية لقسم التيليجرام والجروبات -->
             <!-- إزاي بيشتغل: 3 خطوات -->
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 18px 0;">
-                <div style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02);">
+                <div class="gs-step-card" data-step="pages" onclick="gsStepClick('pages')" title="اضغط عشان تظبط الخطوة دي" style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02); cursor: pointer; transition: border-color .2s, background .2s;">
                     <div style="font-weight: 700; margin-bottom: 4px;">① اختار الصفحة والجروبات</div>
                     <div style="font-size: 13px; color: var(--text-secondary);">فعّل الصفحة واحفظ، هتظهرلك الجروبات اللي الصفحة منضمة ليها. علّم على اللي عايزه.</div>
                 </div>
-                <div style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02);">
+                <div class="gs-step-card" data-step="telegram" onclick="gsStepClick('telegram')" title="اضغط عشان تظبط الخطوة دي" style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02); cursor: pointer; transition: border-color .2s, background .2s;">
                     <div style="font-weight: 700; margin-bottom: 4px;">② اربط التيليجرام</div>
                     <div style="font-size: 13px; color: var(--text-secondary);">هيوصلك إشعار بعد كل جروب فيه رابط المنشور في الجروب ورابط المنشور الأصلي.</div>
                 </div>
-                <div style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02);">
-                    <div style="font-weight: 700; margin-bottom: 4px;">③ سيب الجهاز شغال</div>
-                    <div style="font-size: 13px; color: var(--text-secondary);">البوت بيشتغل في الخلفية مع تشغيل الجهاز. البوستات اللي بتتنشر والجهاز مقفول مش بتتشارك.</div>
-                </div>
             </div>
 
+            <style>.gs-step-card:hover, .gs-step-card.active { border-color: #2563eb !important; background: rgba(37,99,235,0.08) !important; } .gs-flash { box-shadow: 0 0 0 2px #2563eb; transition: box-shadow .3s; }</style>
             <div class="tg-dashboard-grid">
                 <!-- كارت 1: الصفحات والجروبات -->
                 <div class="tg-card tg-card-fullwidth" id="groupSharePagesCard">
@@ -1199,17 +1196,53 @@
                             <span class="card-icon">💻</span>
                             <div>
                                 <h3>1. الصفحات والجروبات</h3>
-                                <p>فعّل الصفحة واحفظ، والبوت اللي على جهازك هيجيب الجروبات اللي الصفحة منضمة ليها. علّم على الجروبات اللي عايز تنشر فيها: كل بوست بيتشارك في عدد منها عشوائي ومن غير تكرار لحد ما يلف عليهم كلهم.</p>
+                                <p>علّم على الصفحات من اليمين، وكل صفحة هيظهرلها تبويب فيه التيليجرام بتاعها والجروبات اللي منضمة ليها. كل بوست بيتشارك في عدد من الجروبات المتعلّم عليها عشوائي، ومن غير تكرار لحد ما يلف عليهم كلهم.</p>
                             </div>
                         </div>
                     </div>
-                    <div id="groupSharePagesList" style="display: flex; flex-direction: column; gap: 8px; margin: 12px 0;">
-                        <span style="font-size: 13px; color: var(--text-secondary);">جاري التحميل...</span>
+                    <style>
+                        .gs-layout { display: flex; gap: 16px; align-items: flex-start; margin: 14px 0; }
+                        .gs-pages-col { width: 290px; flex-shrink: 0; border: 1px solid rgba(128,128,128,0.25); border-radius: 12px; padding: 12px; }
+                        .gs-main-col { flex: 1; min-width: 0; border: 1px solid rgba(128,128,128,0.25); border-radius: 12px; padding: 12px; }
+                        .gs-col-title { font-weight: 700; font-size: 14px; margin-bottom: 10px; }
+                        .gs-page-row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+                        .gs-page-row:hover { background: rgba(255,255,255,0.04); }
+                        .gs-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid rgba(128,128,128,0.25); padding-bottom: 8px; margin-bottom: 12px; }
+                        .gs-tab { padding: 7px 14px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.3); background: transparent; color: inherit; cursor: pointer; font-size: 13px; }
+                        .gs-tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+                        .gs-groups-list { max-height: 320px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; }
+                        .gs-box { border: 1px solid rgba(128,128,128,0.2); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+                        @media (max-width: 800px) { .gs-layout { flex-direction: column; } .gs-pages-col { width: 100%; } }
+                    </style>
+                    <div class="gs-layout">
+                        <div class="gs-pages-col">
+                            <div class="gs-col-title">🏢 الصفحات</div>
+                            <div id="gsBotStatus" style="font-size: 12px; margin-bottom: 8px;"></div>
+                            <div id="groupSharePagesList" style="display: flex; flex-direction: column; gap: 2px;">
+                                <span style="font-size: 13px; color: var(--text-secondary);">جاري التحميل...</span>
+                            </div>
+                            <p style="font-size: 12px; color: var(--text-secondary); margin-top: 10px;">علّم على الصفحة عشان البوت يشارك بوستاتها في الجروبات. صفحة جديدة؟ اربطها الأول من إعدادات حساب Meta.</p>
+                        </div>
+                        <div class="gs-main-col">
+                            <div class="gs-tabs" id="gsTabsBar"></div>
+                            <div id="gsTabBody"><span style="font-size: 13px; color: var(--text-secondary);">علّم على صفحة من اليمين عشان تظهر جروباتها هنا.</span></div>
+                        </div>
                     </div>
+                    <details style="margin-bottom: 12px; font-size: 13px;">
+                        <summary style="cursor: pointer; font-weight: 600;">⚡ خطوات ربط التيليجرام (دقيقة واحدة)</summary>
+                        <ol style="margin: 8px 18px 0; line-height: 1.9;">
+                            <li>افتح تيليجرام وابحث عن <b>@BotFather</b> وابعت <code>/newbot</code> واختار اسم للبوت.</li>
+                            <li>انسخ <b>HTTP API Token</b> وحطه في خانة «توكن البوت» في تبويب الصفحة.</li>
+                            <li><b>مهم:</b> افتح البوت الجديد ودوس <b>Start</b>.</li>
+                            <li>ابحث عن <b>@userinfobot</b> ودوس Start، وانسخ الـ <b>Id</b> وحطه في خانة «Chat ID».</li>
+                            <li>دوس <b>«📨 إرسال رسالة تجريبية»</b>: لو وصلتك رسالة باسم الصفحة يبقى الربط تمام.</li>
+                        </ol>
+                        <p style="margin: 6px 18px 0; color: var(--text-secondary);">ممكن كل صفحة يبقى ليها شات أو بوت مختلف، أو كلهم على نفس البوت.</p>
+                    </details>
                     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 12px; font-size: 13px;">
                         <label style="display: flex; align-items: center; gap: 8px;">
                             <span>عدد الجروبات لكل بوست:</span>
-                            <input type="number" id="groupShareCountInput" min="1" max="30" value="8" class="settings-input" style="width: 80px;">
+                            <input type="number" id="groupShareCountInput" min="1" max="30" value="8" class="settings-input" style="width: 80px;" oninput="gsRefreshCounters()">
                         </label>
                         <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                             <input type="checkbox" id="groupShareShowBrowser">
@@ -1217,14 +1250,13 @@
                         </label>
                     </div>
                     <div style="display: flex; align-items: center; gap: 12px;">
-                        <button type="button" class="btn-primary" id="btnSaveGroupSharePages" onclick="saveGroupSharePagesUI()">💾 حفظ</button>
+                        <button type="button" class="btn-primary" id="btnSaveGroupSharePages" onclick="saveGroupSharePagesUI()" style="width: auto; padding: 10px 28px;">💾 حفظ</button>
                         <span id="groupSharePagesStatus" style="font-size: 13px;"></span>
                     </div>
-                    <p style="font-size: 12px; color: var(--text-secondary); margin-top: 10px;">الصفحة لازم تكون منضمة للجروبات من فيسبوك. لإضافة صفحة جديدة: اربطها الأول من إعدادات حساب Meta في الموقع، وهتظهر هنا.</p>
                 </div>
 
-                <!-- كارت 2: ربط بوت التيليجرام -->
-                <div class="tg-card tg-card-fullwidth">
+                <!-- (مخفي) تيليجرام الحساب القديم: كل صفحة ليها تيليجرام في تبويبها -->
+                <div class="tg-card tg-card-fullwidth" style="display: none;">
                     <div class="tg-card-header">
                         <div class="tg-card-title">
                             <span class="card-icon">🤖</span>
@@ -2518,6 +2550,6 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="app.js?v=v_1797414823009"></script>
+    <script src="app.js?v=v_1797415447753"></script>
 </body>
 </html>

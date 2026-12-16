@@ -383,6 +383,7 @@ function getSupabaseForBot() {
 }
 
 let pendingGroupScans = [];
+let lastBotHeartbeatAt = 0;
 
 // تيليجرام الصفحة: الخاص بيها لو اتحدد في الموقع، وإلا تيليجرام الحساب، وإلا تيليجرام الجهاز (null)
 function resolvePageTelegram(share, accCfg, pageId) {
@@ -491,6 +492,20 @@ async function syncGroupShareSettingsFromSite() {
             console.log(`🌐 [Site Sync] صفحات النشر من الموقع: ${on} | ${groupsPerPost} جروب لكل بوست | معاينة حية: ${showBrowser ? 'نعم' : 'لا'}`);
         }
         pendingGroupScans = scans;
+
+        // نبض البوت: كل 5 دقايق نسجّل في الحسابات إن البوت شغال (الموقع بيعرضه)
+        if (Date.now() - lastBotHeartbeatAt > 5 * 60 * 1000) {
+            lastBotHeartbeatAt = Date.now();
+            for (const acc of accounts) {
+                try {
+                    const { data: fresh } = await sb.from('user_profiles').select('auto_reply_config').eq('id', acc.id).maybeSingle();
+                    const fc = (fresh && fresh.auto_reply_config) || {};
+                    if (!fc.group_share) continue;
+                    fc.group_share.botSeenAt = new Date().toISOString();
+                    await sb.from('user_profiles').update({ auto_reply_config: fc }).eq('id', acc.id);
+                } catch (e) {}
+            }
+        }
     } catch (e) {
         console.warn('[Site Sync] تعذر مزامنة صفحات النشر من الموقع:', e.message);
     }

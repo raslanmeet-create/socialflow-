@@ -4572,6 +4572,8 @@ if (btnAdoptCandidates) {
 
 // 7.9 صفحات وجروبات بوت النشر المحلي (البوت اللي على الجهاز بيقرا الإعدادات دي)
 let groupSharePagesData = [];
+let groupShareMeta = {};
+let gsActiveTab = null;
 let groupSharePollTimer = null;
 
 function groupShareScanPending(p) {
@@ -4580,102 +4582,195 @@ function groupShareScanPending(p) {
     return p.scanRequestedAt && new Date(p.scanRequestedAt) > new Date(p.scannedAt);
 }
 
+function gsFindPage(pid) { return groupSharePagesData.find(p => String(p.id) === String(pid)); }
+
+function gsRenderBotStatus() {
+    const el = document.getElementById('gsBotStatus');
+    if (!el) return;
+    const seen = groupShareMeta.botSeenAt ? new Date(groupShareMeta.botSeenAt) : null;
+    if (!seen) {
+        el.innerHTML = '<span style="color: var(--text-secondary);">⚪ البوت لسه ماظهرش من جهازك.</span>';
+    } else if (Date.now() - seen.getTime() < 12 * 60 * 1000) {
+        el.innerHTML = '<span style="color: #10b981;">🟢 البوت شغال على جهازك</span>';
+    } else {
+        el.innerHTML = `<span style="color: #f59e0b;">🔴 البوت مش شغال دلوقتي · آخر ظهور ${seen.toLocaleString('ar-EG')}</span>`;
+    }
+}
+
 function renderGroupSharePages() {
     const listEl = document.getElementById('groupSharePagesList');
     if (!listEl) return;
+    gsRenderBotStatus();
     if (groupSharePagesData.length === 0) {
         listEl.innerHTML = '<span style="font-size: 13px; color: var(--text-secondary);">مفيش صفحات مربوطة. اربط حساب Meta واختار صفحاتك الأول.</span>';
-        return;
-    }
-    listEl.innerHTML = groupSharePagesData.map((p, idx) => {
-        const pid = escapeHtml(String(p.id));
-        let groupsBlock = '';
-        if (p.enabled) {
-            const pending = groupShareScanPending(p);
-            const avail = p.availableGroups || [];
-            const selected = new Set(p.selectedGroups || []);
-            let status;
-            if (pending) {
-                status = '⏳ البوت اللي على جهازك بيقرا الجروبات دلوقتي (الجهاز لازم يكون شغال)...';
-            } else if (p.scanError === 'NOT_LOGGED_IN') {
-                status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. شغّل login_bot.bat وسجّل دخول، وبعدين دوس تحديث.';
-            } else if (p.scanError) {
-                status = '⚠️ تعذر قراءة الجروبات آخر مرة. دوس تحديث تاني.';
-            } else {
-                status = `✓ ${avail.length} جروب الصفحة منضمة ليهم · آخر تحديث ${new Date(p.scannedAt).toLocaleString('ar-EG')}`;
+    } else {
+        listEl.innerHTML = groupSharePagesData.map(p => {
+            const pid = escapeHtml(String(p.id));
+            let badge = '';
+            if (p.enabled) {
+                badge = groupShareScanPending(p)
+                    ? '<span style="font-size: 11px; color: #f59e0b;">⏳ بيقرا الجروبات</span>'
+                    : `<span style="font-size: 11px; color: var(--text-secondary);">${(p.selectedGroups || []).length || 'كل'} جروب</span>`;
             }
-            const rows = avail.map(g => {
-                const name = typeof g === 'string' ? g : g.name;
-                const privacy = typeof g === 'string' ? '' : (g.privacy || '');
-                return `<label class="gs-group-row" data-name="${escapeHtml(name.toLowerCase())}" style="display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer;">
-                    <input type="checkbox" class="chk-gs-group" data-page="${pid}" value="${escapeHtml(name)}" ${selected.has(name) ? 'checked' : ''} onchange="updateGroupShareCounter('${pid}')">
-                    <span>${escapeHtml(name)}</span>
-                    ${privacy ? `<span style="font-size: 11px; color: var(--text-secondary);">${escapeHtml(privacy)}</span>` : ''}
-                </label>`;
-            }).join('');
-            groupsBlock = `
-                <div style="margin: 8px 0 4px 26px; padding: 10px; border: 1px solid var(--border-color, rgba(128,128,128,0.25)); border-radius: 10px;">
-                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 10px;">
-                        <span>📲 تيليجرام الصفحة:</span>
-                        <input type="text" class="settings-input gs-tg-chat" data-page="${pid}" value="${escapeHtml(p.telegramChatId || '')}" placeholder="Chat ID (فاضي = تيليجرام الحساب)" style="width: 210px; padding: 5px 8px; font-size: 12px;">
-                        <input type="password" class="settings-input gs-tg-bot" data-page="${pid}" placeholder="${p.telegramBotSet ? 'توكن بوت محفوظ (سيبه فاضي)' : 'توكن بوت مختلف (اختياري)'}" style="width: 210px; padding: 5px 8px; font-size: 12px;" autocomplete="off">
-                    </div>
-                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px;">
-                        <span style="flex: 1; min-width: 200px;">${status}</span>
-                        <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="requestGroupShareScan('${pid}')" ${pending ? 'disabled' : ''}>🔄 تحديث قائمة الجروبات</button>
-                    </div>
-                    ${avail.length ? `
-                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;">
-                        <input type="text" class="settings-input" placeholder="🔍 دوّر على جروب..." style="flex: 1; min-width: 160px; padding: 6px 10px; font-size: 13px;" oninput="filterGroupShareRows(${idx}, this.value)">
-                        <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="toggleAllGroupShare('${pid}', true)">تحديد الكل</button>
-                        <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="toggleAllGroupShare('${pid}', false)">إلغاء الكل</button>
-                    </div>
-                    <div style="font-size: 12px; margin-bottom: 6px;" id="gsCounter_${pid}"></div>
-                    <div class="gs-groups-list" id="gsList_${idx}" style="max-height: 280px; overflow-y: auto;">${rows}</div>` : ''}
-                </div>`;
-        }
-        return `<div>
-            <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; font-weight: 600;">
-                <input type="checkbox" class="chk-group-share-page" value="${pid}" ${p.enabled ? 'checked' : ''}>
-                <span>${escapeHtml(p.name || String(p.id))}</span>
-            </label>
-            ${groupsBlock}
-        </div>`;
-    }).join('');
-    groupSharePagesData.forEach(p => { if (p.enabled) updateGroupShareCounter(String(p.id)); });
+            return `<label class="gs-page-row" ${String(gsActiveTab) === String(p.id) && p.enabled ? 'style="background: rgba(37,99,235,0.1);"' : ''}>
+                <input type="checkbox" class="chk-group-share-page" value="${pid}" ${p.enabled ? 'checked' : ''} onchange="gsTogglePage('${pid}', this.checked)">
+                <span style="flex: 1;">${escapeHtml(p.name || String(p.id))}</span>
+                ${badge}
+            </label>`;
+        }).join('');
+    }
+    gsRenderTabs();
 }
 
-function updateGroupShareCounter(pid) {
-    const el = document.getElementById(`gsCounter_${pid}`);
+function gsRenderTabs() {
+    const bar = document.getElementById('gsTabsBar');
+    const body = document.getElementById('gsTabBody');
+    if (!bar || !body) return;
+    const enabled = groupSharePagesData.filter(p => p.enabled);
+    if (enabled.length === 0) {
+        bar.innerHTML = '';
+        body.innerHTML = '<span style="font-size: 13px; color: var(--text-secondary);">علّم على صفحة من اليمين عشان يظهرلها تبويب فيه التيليجرام والجروبات بتوعها.</span>';
+        return;
+    }
+    if (!enabled.some(p => String(p.id) === String(gsActiveTab))) gsActiveTab = enabled[0].id;
+    bar.innerHTML = enabled.map(p => `<button type="button" class="gs-tab ${String(p.id) === String(gsActiveTab) ? 'active' : ''}" onclick="gsSelectTab('${escapeHtml(String(p.id))}')">${escapeHtml(p.name || String(p.id))}</button>`).join('');
+
+    const p = gsFindPage(gsActiveTab);
+    const pid = escapeHtml(String(p.id));
+    const pending = groupShareScanPending(p);
+    const avail = p.availableGroups || [];
+    const selected = new Set(p.selectedGroups || []);
+    let status;
+    if (pending) status = '⏳ البوت اللي على جهازك بيقرا الجروبات اللي الصفحة منضمة ليها... (أقل من دقيقة لو الجهاز شغال)';
+    else if (p.scanError === 'NOT_LOGGED_IN') status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. شغّل login_bot.bat من فولدر المشروع وسجّل دخول، وبعدين دوس تحديث.';
+    else if (p.scanError) status = '⚠️ تعذر قراءة الجروبات آخر مرة. دوس تحديث تاني.';
+    else status = `✓ ${avail.length} جروب الصفحة منضمة ليهم · آخر تحديث ${new Date(p.scannedAt).toLocaleString('ar-EG')}`;
+
+    const tgHint = groupShareMeta.accountTelegramSet ? 'فاضي = نفس تيليجرام الحساب' : 'لازم تحط Chat ID للصفحة';
+    const rows = avail.map(g => {
+        const name = typeof g === 'string' ? g : g.name;
+        const privacy = typeof g === 'string' ? '' : (g.privacy || '');
+        return `<label class="gs-group-row" data-name="${escapeHtml(name.toLowerCase())}" style="display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer;">
+            <input type="checkbox" class="chk-gs-group" value="${escapeHtml(name)}" ${selected.has(name) ? 'checked' : ''} onchange="gsGroupChanged()">
+            <span>${escapeHtml(name)}</span>
+            ${privacy ? `<span style="font-size: 11px; color: var(--text-secondary);">${escapeHtml(privacy)}</span>` : ''}
+        </label>`;
+    }).join('');
+
+    body.innerHTML = `
+        <div class="gs-box" id="gsTgBox">
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">📲 تيليجرام الصفحة</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                <input type="text" id="gsTgChat" class="settings-input" value="${escapeHtml(p.telegramChatId || '')}" placeholder="Chat ID (${tgHint})" style="flex: 1; min-width: 180px; padding: 6px 10px; font-size: 13px;" oninput="gsTgChanged()">
+                <input type="password" id="gsTgBot" class="settings-input" value="${escapeHtml(p._botDraft || '')}" placeholder="${p.telegramBotSet ? 'توكن بوت محفوظ (سيبه فاضي)' : 'توكن البوت'}" style="flex: 1; min-width: 180px; padding: 6px 10px; font-size: 13px;" autocomplete="off" oninput="gsTgChanged()">
+                <button type="button" class="btn-secondary" style="padding: 6px 12px; font-size: 12px;" onclick="gsTestTelegram()">📨 إرسال رسالة تجريبية</button>
+            </div>
+            <div id="gsTgResult" style="font-size: 12px; margin-top: 6px;"></div>
+        </div>
+        <div class="gs-box">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px;">
+                <span style="flex: 1; min-width: 200px;">${status}</span>
+                <button type="button" class="btn-secondary" style="padding: 5px 12px; font-size: 12px;" onclick="requestGroupShareScan('${pid}')" ${pending ? 'disabled' : ''}>🔄 تحديث قائمة الجروبات</button>
+            </div>
+            ${avail.length ? `
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <input type="text" class="settings-input" placeholder="🔍 دوّر على جروب..." style="flex: 1; min-width: 160px; padding: 6px 10px; font-size: 13px;" oninput="filterGroupShareRows(this.value)">
+                <button type="button" class="btn-secondary" style="padding: 5px 12px; font-size: 12px;" onclick="toggleAllGroupShare(true)">تحديد الكل</button>
+                <button type="button" class="btn-secondary" style="padding: 5px 12px; font-size: 12px;" onclick="toggleAllGroupShare(false)">إلغاء الكل</button>
+            </div>
+            <div style="font-size: 12px; margin-bottom: 6px;" id="gsCounter"></div>
+            <div class="gs-groups-list" id="gsGroupsList">${rows}</div>` : ''}
+        </div>`;
+    gsRefreshCounters();
+}
+
+function gsSelectTab(pid) { gsActiveTab = pid; renderGroupSharePages(); }
+window.gsSelectTab = gsSelectTab;
+
+function gsGroupChanged() {
+    const p = gsFindPage(gsActiveTab);
+    if (!p) return;
+    p.selectedGroups = Array.from(document.querySelectorAll('#gsGroupsList .chk-gs-group')).filter(c => c.checked).map(c => c.value);
+    p._dirtyGroups = true;
+    gsRefreshCounters();
+}
+window.gsGroupChanged = gsGroupChanged;
+
+function gsTgChanged() {
+    const p = gsFindPage(gsActiveTab);
+    if (!p) return;
+    p.telegramChatId = (document.getElementById('gsTgChat') || {}).value || '';
+    p._botDraft = (document.getElementById('gsTgBot') || {}).value || '';
+    p._dirtyTg = true;
+}
+window.gsTgChanged = gsTgChanged;
+
+function gsRefreshCounters() {
+    const el = document.getElementById('gsCounter');
     if (!el) return;
-    const all = document.querySelectorAll(`.chk-gs-group[data-page="${CSS.escape(pid)}"]`);
+    const all = document.querySelectorAll('#gsGroupsList .chk-gs-group');
     const checked = Array.from(all).filter(c => c.checked).length;
     const perPost = Number((document.getElementById('groupShareCountInput') || {}).value) || 8;
     el.textContent = checked === 0
         ? `محدّد 0 من ${all.length}: البوت هيلف على كل الجروبات.`
         : `محدّد ${checked} من ${all.length}: كل بوست بيتنشر في ${Math.min(perPost, checked)} منهم عشوائي، ومن غير تكرار لحد ما الـ ${checked} يخلصوا.`;
 }
-window.updateGroupShareCounter = updateGroupShareCounter;
+window.gsRefreshCounters = gsRefreshCounters;
 
-function filterGroupShareRows(idx, q) {
+function filterGroupShareRows(q) {
     const term = String(q || '').trim().toLowerCase();
-    document.querySelectorAll(`#gsList_${idx} .gs-group-row`).forEach(r => {
+    document.querySelectorAll('#gsGroupsList .gs-group-row').forEach(r => {
         r.style.display = !term || (r.dataset.name || '').includes(term) ? 'flex' : 'none';
     });
 }
 window.filterGroupShareRows = filterGroupShareRows;
 
-function toggleAllGroupShare(pid, on) {
-    document.querySelectorAll(`.chk-gs-group[data-page="${CSS.escape(pid)}"]`).forEach(c => {
+function toggleAllGroupShare(on) {
+    document.querySelectorAll('#gsGroupsList .chk-gs-group').forEach(c => {
         if (c.closest('.gs-group-row').style.display !== 'none') c.checked = on;
     });
-    updateGroupShareCounter(pid);
+    gsGroupChanged();
 }
 window.toggleAllGroupShare = toggleAllGroupShare;
+
+// تفعيل/إلغاء صفحة بيتحفظ فوراً عشان البوت يبدأ يقرا جروباتها ومايرجعش الاختيار القديم
+async function gsTogglePage(pid, on) {
+    const p = gsFindPage(pid);
+    if (!p) return;
+    p.enabled = on;
+    if (on) gsActiveTab = pid;
+    renderGroupSharePages();
+    await saveGroupSharePagesUI(true);
+}
+window.gsTogglePage = gsTogglePage;
+
+async function gsTestTelegram() {
+    const p = gsFindPage(gsActiveTab);
+    const out = document.getElementById('gsTgResult');
+    if (!p || !currentAuthUser) return;
+    gsTgChanged();
+    if (out) { out.textContent = '⏳ جاري الإرسال...'; out.style.color = ''; }
+    try {
+        const res = await fetch('/api/group-share/test-telegram', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: currentAuthUser.id, pageId: p.id, chatId: p.telegramChatId || '', botToken: p._botDraft || '' })
+        });
+        const data = await res.json();
+        if (out) {
+            out.textContent = (data.success ? '✅ ' : '❌ ') + (data.message || '');
+            out.style.color = data.success ? '#10b981' : '#ef4444';
+        }
+    } catch (err) {
+        if (out) { out.textContent = '❌ تعذر الاتصال بالخادم'; out.style.color = '#ef4444'; }
+    }
+}
+window.gsTestTelegram = gsTestTelegram;
 
 async function requestGroupShareScan(pid) {
     if (!currentAuthUser) return;
     try {
+        await saveGroupSharePagesUI(true);
         const res = await fetch('/api/group-share/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4690,6 +4785,33 @@ async function requestGroupShareScan(pid) {
 }
 window.requestGroupShareScan = requestGroupShareScan;
 
+// الضغط على كروت الخطوات: كل كارت بيفتح الجزء بتاعه
+function gsFlash(el) {
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('gs-flash');
+    setTimeout(() => el.classList.remove('gs-flash'), 1600);
+}
+function gsStepClick(step) {
+    document.querySelectorAll('.gs-step-card').forEach(c => c.classList.toggle('active', c.dataset.step === step));
+    if (step === 'pages') {
+        gsFlash(document.querySelector('.gs-pages-col'));
+        return;
+    }
+    if (step === 'telegram') {
+        const box = document.getElementById('gsTgBox');
+        if (!box) {
+            gsFlash(document.querySelector('.gs-pages-col'));
+            const out = document.getElementById('groupSharePagesStatus');
+            if (out) { out.textContent = 'علّم على صفحة الأول، وهيظهر تيليجرام الصفحة في تبويبها.'; out.style.color = '#f59e0b'; }
+            return;
+        }
+        gsFlash(box);
+        setTimeout(() => { const i = document.getElementById('gsTgChat'); if (i) i.focus(); }, 400);
+    }
+}
+window.gsStepClick = gsStepClick;
+
 async function loadGroupSharePagesUI() {
     const listEl = document.getElementById('groupSharePagesList');
     if (!listEl) return;
@@ -4702,14 +4824,21 @@ async function loadGroupSharePagesUI() {
         const data = await res.json();
         if (!data.success) throw new Error(data.message || 'تعذر التحميل');
 
-        groupSharePagesData = Array.isArray(data.pages) ? data.pages : [];
+        // نحافظ على التعديلات اللي لسه ماتحفظتش (جروبات وتيليجرام)
+        const old = new Map(groupSharePagesData.map(p => [String(p.id), p]));
+        groupSharePagesData = (Array.isArray(data.pages) ? data.pages : []).map(p => {
+            const o = old.get(String(p.id));
+            if (o && o._dirtyGroups) { p.selectedGroups = o.selectedGroups; p._dirtyGroups = true; }
+            if (o && o._dirtyTg) { p.telegramChatId = o.telegramChatId; p._botDraft = o._botDraft; p._dirtyTg = true; }
+            return p;
+        });
+        groupShareMeta = { botSeenAt: data.botSeenAt || null, accountTelegramSet: data.accountTelegramSet === true };
         const countInput = document.getElementById('groupShareCountInput');
-        if (countInput) countInput.value = data.groupsPerPost || 8;
+        if (countInput && document.activeElement !== countInput) countInput.value = data.groupsPerPost || 8;
         const showBrowser = document.getElementById('groupShareShowBrowser');
         if (showBrowser) showBrowser.checked = data.showBrowser === true;
         renderGroupSharePages();
 
-        // لو فيه صفحة البوت لسه بيقرا جروباتها: نعيد التحميل كل 10 ثواني لحد ما القائمة توصل
         clearTimeout(groupSharePollTimer);
         const section = document.getElementById('telegramGroupsSection');
         if (groupSharePagesData.some(groupShareScanPending) && section && section.style.display !== 'none') {
@@ -4720,25 +4849,19 @@ async function loadGroupSharePagesUI() {
     }
 }
 
-async function saveGroupSharePagesUI() {
+async function saveGroupSharePagesUI(quiet) {
     const statusEl = document.getElementById('groupSharePagesStatus');
     const btn = document.getElementById('btnSaveGroupSharePages');
     if (!currentAuthUser) return;
 
-    const enabledPageIds = Array.from(document.querySelectorAll('.chk-group-share-page:checked')).map(c => c.value);
+    const enabledPageIds = groupSharePagesData.filter(p => p.enabled).map(p => String(p.id));
     const countInput = document.getElementById('groupShareCountInput');
     const showBrowser = document.getElementById('groupShareShowBrowser');
     const selectedGroupsByPage = {};
-    groupSharePagesData.filter(p => p.enabled).forEach(p => {
-        const boxes = document.querySelectorAll(`.chk-gs-group[data-page="${CSS.escape(String(p.id))}"]`);
-        if (boxes.length > 0) selectedGroupsByPage[p.id] = Array.from(boxes).filter(c => c.checked).map(c => c.value);
-    });
-
     const pageTelegram = {};
-    document.querySelectorAll('.gs-tg-chat').forEach(inp => {
-        const pid = inp.dataset.page;
-        const bot = document.querySelector(`.gs-tg-bot[data-page="${CSS.escape(pid)}"]`);
-        pageTelegram[pid] = { chatId: inp.value.trim(), botToken: bot ? bot.value.trim() : '' };
+    groupSharePagesData.forEach(p => {
+        if (p._dirtyGroups) selectedGroupsByPage[p.id] = p.selectedGroups || [];
+        if (p._dirtyTg) pageTelegram[p.id] = { chatId: p.telegramChatId || '', botToken: p._botDraft || '' };
     });
 
     if (btn) btn.disabled = true;
@@ -4748,15 +4871,18 @@ async function saveGroupSharePagesUI() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 userId: currentAuthUser.id,
-                pageTelegram,
                 enabledPageIds,
                 groupsPerPost: Number(countInput ? countInput.value : 8),
                 showBrowser: showBrowser ? showBrowser.checked : false,
-                selectedGroupsByPage
+                selectedGroupsByPage,
+                pageTelegram
             })
         });
         const data = await res.json();
-        if (statusEl) {
+        if (data.success) {
+            groupSharePagesData.forEach(p => { delete p._dirtyGroups; delete p._dirtyTg; delete p._botDraft; });
+        }
+        if (statusEl && (!quiet || !data.success)) {
             statusEl.textContent = data.success ? '✓ تم الحفظ. البوت هيطبّق التغيير خلال دقيقة.' : ('❌ ' + (data.message || 'تعذر الحفظ'));
             statusEl.style.color = data.success ? '#10b981' : '#ef4444';
         }

@@ -2209,6 +2209,49 @@ function getInstagramSafeImageUrl(cloudUrl, width, height, userRatio) {
 // ========================================================
 
 // 1. اختبار اتصال بوت التيليجرام
+// تجربة تيليجرام صفحة معيّنة: الرسالة فيها اسم الصفحة عشان مايتلخبطش تيليجرام صفحة بأخرى
+app.post('/api/group-share/test-telegram', async (req, res) => {
+    try {
+        const { userId, pageId, chatId, botToken } = req.body || {};
+        if (!userId || !pageId || !supabaseAdmin) {
+            return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول.' });
+        }
+        const { data: userRow } = await supabaseAdmin
+            .from('user_profiles')
+            .select('selected_pages, auto_reply_config')
+            .eq('id', userId)
+            .maybeSingle();
+        const page = (userRow?.selected_pages || []).find(p => String(p?.id) === String(pageId));
+        if (!page) return res.status(400).json({ success: false, message: 'الصفحة دي مش مربوطة بحسابك.' });
+
+        const saved = userRow?.auto_reply_config?.group_share?.pageTelegram?.[String(pageId)] || {};
+        const acc = userRow?.auto_reply_config?.telegram || {};
+        const useChat = String(chatId || saved.chatId || acc.chatId || '').trim();
+        const useBot = String(botToken || saved.botToken || acc.botToken || '').trim();
+        if (!useChat || !useBot) {
+            return res.status(400).json({ success: false, message: 'حط Chat ID وتوكن البوت للصفحة الأول.' });
+        }
+
+        const pageName = page.name || String(pageId);
+        const msg = `✅ <b>تم ربط التيليجرام بنجاح</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━\n` +
+            `🏢 <b>الصفحة:</b> ${pageName}\n` +
+            `📢 إشعارات النشر في الجروبات للصفحة دي هتوصل هنا، ومعاها رابط المنشور في الجروب ورابط المنشور الأصلي.`;
+        const teleRes = await fetch(`https://api.telegram.org/bot${useBot}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: useChat, text: msg, parse_mode: 'HTML' })
+        });
+        const teleData = await teleRes.json();
+        if (!teleData.ok) {
+            return res.status(400).json({ success: false, message: `فشل الإرسال: ${teleData.description || 'تأكد من التوكن والـ Chat ID، وإنك دوست Start في البوت'}` });
+        }
+        res.json({ success: true, message: `وصلت رسالة تجريبية باسم صفحة ${pageName}. شوف التيليجرام.` });
+    } catch (err) {
+        res.status(500).json({ success: false, message: 'تعذر إرسال الرسالة التجريبية.' });
+    }
+});
+
 app.post('/api/telegram/test', async (req, res) => {
     try {
         const { botToken, chatId } = req.body;
@@ -3874,7 +3917,9 @@ app.get('/api/group-share/settings', async (req, res) => {
             success: true,
             pages,
             groupsPerPost: share.groupsPerPost || 8,
-            showBrowser: share.showBrowser === true
+            showBrowser: share.showBrowser === true,
+            botSeenAt: share.botSeenAt || null,
+            accountTelegramSet: Boolean(userRow?.auto_reply_config?.telegram?.botToken && userRow?.auto_reply_config?.telegram?.chatId)
         });
     } catch (err) {
         res.status(500).json({ success: false, message: 'تعذر جلب إعدادات صفحات النشر.' });
