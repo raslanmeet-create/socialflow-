@@ -4570,7 +4570,121 @@ if (btnAdoptCandidates) {
     });
 }
 
-// 7.9 صفحات بوت النشر المحلي في الجروبات (يقرأها البوت اللي على جهاز المستخدم)
+// 7.9 صفحات وجروبات بوت النشر المحلي (البوت اللي على الجهاز بيقرا الإعدادات دي)
+let groupSharePagesData = [];
+let groupSharePollTimer = null;
+
+function groupShareScanPending(p) {
+    if (!p.enabled) return false;
+    if (!p.scannedAt) return true;
+    return p.scanRequestedAt && new Date(p.scanRequestedAt) > new Date(p.scannedAt);
+}
+
+function renderGroupSharePages() {
+    const listEl = document.getElementById('groupSharePagesList');
+    if (!listEl) return;
+    if (groupSharePagesData.length === 0) {
+        listEl.innerHTML = '<span style="font-size: 13px; color: var(--text-secondary);">مفيش صفحات مربوطة. اربط حساب Meta واختار صفحاتك الأول.</span>';
+        return;
+    }
+    listEl.innerHTML = groupSharePagesData.map((p, idx) => {
+        const pid = escapeHtml(String(p.id));
+        let groupsBlock = '';
+        if (p.enabled) {
+            const pending = groupShareScanPending(p);
+            const avail = p.availableGroups || [];
+            const selected = new Set(p.selectedGroups || []);
+            let status;
+            if (pending) {
+                status = '⏳ البوت اللي على جهازك بيقرا الجروبات دلوقتي (الجهاز لازم يكون شغال)...';
+            } else if (p.scanError === 'NOT_LOGGED_IN') {
+                status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. شغّل login_bot.bat وسجّل دخول، وبعدين دوس تحديث.';
+            } else if (p.scanError) {
+                status = '⚠️ تعذر قراءة الجروبات آخر مرة. دوس تحديث تاني.';
+            } else {
+                status = `✓ ${avail.length} جروب الصفحة منضمة ليهم · آخر تحديث ${new Date(p.scannedAt).toLocaleString('ar-EG')}`;
+            }
+            const rows = avail.map(g => {
+                const name = typeof g === 'string' ? g : g.name;
+                const privacy = typeof g === 'string' ? '' : (g.privacy || '');
+                return `<label class="gs-group-row" data-name="${escapeHtml(name.toLowerCase())}" style="display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer;">
+                    <input type="checkbox" class="chk-gs-group" data-page="${pid}" value="${escapeHtml(name)}" ${selected.has(name) ? 'checked' : ''} onchange="updateGroupShareCounter('${pid}')">
+                    <span>${escapeHtml(name)}</span>
+                    ${privacy ? `<span style="font-size: 11px; color: var(--text-secondary);">${escapeHtml(privacy)}</span>` : ''}
+                </label>`;
+            }).join('');
+            groupsBlock = `
+                <div style="margin: 8px 0 4px 26px; padding: 10px; border: 1px solid var(--border-color, rgba(128,128,128,0.25)); border-radius: 10px;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px;">
+                        <span style="flex: 1; min-width: 200px;">${status}</span>
+                        <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="requestGroupShareScan('${pid}')" ${pending ? 'disabled' : ''}>🔄 تحديث قائمة الجروبات</button>
+                    </div>
+                    ${avail.length ? `
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;">
+                        <input type="text" class="settings-input" placeholder="🔍 دوّر على جروب..." style="flex: 1; min-width: 160px; padding: 6px 10px; font-size: 13px;" oninput="filterGroupShareRows(${idx}, this.value)">
+                        <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="toggleAllGroupShare('${pid}', true)">تحديد الكل</button>
+                        <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;" onclick="toggleAllGroupShare('${pid}', false)">إلغاء الكل</button>
+                    </div>
+                    <div style="font-size: 12px; margin-bottom: 6px;" id="gsCounter_${pid}"></div>
+                    <div class="gs-groups-list" id="gsList_${idx}" style="max-height: 280px; overflow-y: auto;">${rows}</div>` : ''}
+                </div>`;
+        }
+        return `<div>
+            <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; font-weight: 600;">
+                <input type="checkbox" class="chk-group-share-page" value="${pid}" ${p.enabled ? 'checked' : ''}>
+                <span>${escapeHtml(p.name || String(p.id))}</span>
+            </label>
+            ${groupsBlock}
+        </div>`;
+    }).join('');
+    groupSharePagesData.forEach(p => { if (p.enabled) updateGroupShareCounter(String(p.id)); });
+}
+
+function updateGroupShareCounter(pid) {
+    const el = document.getElementById(`gsCounter_${pid}`);
+    if (!el) return;
+    const all = document.querySelectorAll(`.chk-gs-group[data-page="${CSS.escape(pid)}"]`);
+    const checked = Array.from(all).filter(c => c.checked).length;
+    const perPost = Number((document.getElementById('groupShareCountInput') || {}).value) || 8;
+    el.textContent = checked === 0
+        ? `محدّد 0 من ${all.length}: البوت هيلف على كل الجروبات.`
+        : `محدّد ${checked} من ${all.length}: كل بوست بيتنشر في ${Math.min(perPost, checked)} منهم عشوائي، ومن غير تكرار لحد ما الـ ${checked} يخلصوا.`;
+}
+window.updateGroupShareCounter = updateGroupShareCounter;
+
+function filterGroupShareRows(idx, q) {
+    const term = String(q || '').trim().toLowerCase();
+    document.querySelectorAll(`#gsList_${idx} .gs-group-row`).forEach(r => {
+        r.style.display = !term || (r.dataset.name || '').includes(term) ? 'flex' : 'none';
+    });
+}
+window.filterGroupShareRows = filterGroupShareRows;
+
+function toggleAllGroupShare(pid, on) {
+    document.querySelectorAll(`.chk-gs-group[data-page="${CSS.escape(pid)}"]`).forEach(c => {
+        if (c.closest('.gs-group-row').style.display !== 'none') c.checked = on;
+    });
+    updateGroupShareCounter(pid);
+}
+window.toggleAllGroupShare = toggleAllGroupShare;
+
+async function requestGroupShareScan(pid) {
+    if (!currentAuthUser) return;
+    try {
+        const res = await fetch('/api/group-share/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: currentAuthUser.id, scanPageId: pid })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message || 'تعذر الطلب');
+        await loadGroupSharePagesUI();
+    } catch (err) {
+        alert('❌ ' + err.message);
+    }
+}
+window.requestGroupShareScan = requestGroupShareScan;
+
 async function loadGroupSharePagesUI() {
     const listEl = document.getElementById('groupSharePagesList');
     if (!listEl) return;
@@ -4583,21 +4697,19 @@ async function loadGroupSharePagesUI() {
         const data = await res.json();
         if (!data.success) throw new Error(data.message || 'تعذر التحميل');
 
-        const pages = Array.isArray(data.pages) ? data.pages : [];
-        if (pages.length === 0) {
-            listEl.innerHTML = '<span style="font-size: 13px; color: var(--text-secondary);">مفيش صفحات مربوطة. اربط حساب Meta واختار صفحاتك الأول.</span>';
-        } else {
-            listEl.innerHTML = pages.map(p => `
-                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px;">
-                    <input type="checkbox" class="chk-group-share-page" value="${escapeHtml(String(p.id))}" ${p.enabled ? 'checked' : ''}>
-                    <span>${escapeHtml(p.name || String(p.id))}</span>
-                </label>`).join('');
-        }
-
+        groupSharePagesData = Array.isArray(data.pages) ? data.pages : [];
         const countInput = document.getElementById('groupShareCountInput');
         if (countInput) countInput.value = data.groupsPerPost || 8;
         const showBrowser = document.getElementById('groupShareShowBrowser');
         if (showBrowser) showBrowser.checked = data.showBrowser === true;
+        renderGroupSharePages();
+
+        // لو فيه صفحة البوت لسه بيقرا جروباتها: نعيد التحميل كل 10 ثواني لحد ما القائمة توصل
+        clearTimeout(groupSharePollTimer);
+        const section = document.getElementById('telegramGroupsSection');
+        if (groupSharePagesData.some(groupShareScanPending) && section && section.style.display !== 'none') {
+            groupSharePollTimer = setTimeout(loadGroupSharePagesUI, 10000);
+        }
     } catch (err) {
         listEl.innerHTML = `<span style="font-size: 13px; color: #ef4444;">⚠️ ${escapeHtml(err.message)}</span>`;
     }
@@ -4611,6 +4723,11 @@ async function saveGroupSharePagesUI() {
     const enabledPageIds = Array.from(document.querySelectorAll('.chk-group-share-page:checked')).map(c => c.value);
     const countInput = document.getElementById('groupShareCountInput');
     const showBrowser = document.getElementById('groupShareShowBrowser');
+    const selectedGroupsByPage = {};
+    groupSharePagesData.filter(p => p.enabled).forEach(p => {
+        const boxes = document.querySelectorAll(`.chk-gs-group[data-page="${CSS.escape(String(p.id))}"]`);
+        if (boxes.length > 0) selectedGroupsByPage[p.id] = Array.from(boxes).filter(c => c.checked).map(c => c.value);
+    });
 
     if (btn) btn.disabled = true;
     try {
@@ -4621,23 +4738,16 @@ async function saveGroupSharePagesUI() {
                 userId: currentAuthUser.id,
                 enabledPageIds,
                 groupsPerPost: Number(countInput ? countInput.value : 8),
-                showBrowser: showBrowser ? showBrowser.checked : false
+                showBrowser: showBrowser ? showBrowser.checked : false,
+                selectedGroupsByPage
             })
         });
         const data = await res.json();
-        // نحدّث النسخة المحلية عشان حفظ إعدادات الرد التلقائي بعدين مايمسحش الاختيار ده
-        if (data.success) {
-            if (!userConfig.autoReplyConfig || typeof userConfig.autoReplyConfig !== 'object') userConfig.autoReplyConfig = {};
-            userConfig.autoReplyConfig.group_share = {
-                enabledPageIds: data.enabledPageIds || enabledPageIds,
-                groupsPerPost: data.groupsPerPost,
-                showBrowser: showBrowser ? showBrowser.checked : false
-            };
-        }
         if (statusEl) {
             statusEl.textContent = data.success ? '✓ تم الحفظ. البوت هيطبّق التغيير خلال دقيقة.' : ('❌ ' + (data.message || 'تعذر الحفظ'));
             statusEl.style.color = data.success ? '#10b981' : '#ef4444';
         }
+        if (data.success) await loadGroupSharePagesUI();
     } catch (err) {
         if (statusEl) {
             statusEl.textContent = '❌ تعذر الاتصال بالخادم';

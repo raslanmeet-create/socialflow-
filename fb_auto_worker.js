@@ -798,7 +798,7 @@ async function shareToGroups(post) {
     const TARGET_SUCCESS_COUNT = post.targetCount || groupsPerPost();
 
     // 1. 🤖 توليد الخطاف التسويقي الذكي بالذكاء الاصطناعي من كابشن المنشور
-    const headline = await generateViralHookWithGroq(post.content || post.hook);
+    const headline = post.exactText ? String(post.content || post.hook || "") : await generateViralHookWithGroq(post.content || post.hook);
 
     // 2. 📢 إشعار تيليجرام: "سأبدأ النشر الآن" مع تأكيد هدف المشاركات المتفاوت
     if (!isDryRun) {
@@ -836,6 +836,21 @@ async function shareToGroups(post) {
 
     // 3. ضمان التصرف كهوية الصفحة التجارية Raslans Marketing
     await ensurePageProfileActive(page);
+
+    // لو بروفايل البوت مش مسجّل دخول فيسبوك: نوقف فوراً ونبلّغ بدل ما نحاول على الفاضي
+    const loggedOut = await page.evaluate(() =>
+        Boolean(document.querySelector('input[name="email"], input[name="pass"], form[action*="login"]'))
+    ).catch(() => false);
+    if (loggedOut) {
+        try { await browser.close(); } catch (e) {}
+        activeBrowser = null;
+        const msg = `⚠️ <b>بوت الجروبات مش مسجّل دخول فيسبوك</b>\n` +
+            `البوست ماتشاركش في الجروبات.\n` +
+            `شغّل login_bot.bat وادخل بالحساب اللي بيدير صفحة ${activePage.name}، وبعدها البوت هيكمّل لوحده.`;
+        console.warn('⚠️ بروفايل البوت مش مسجّل دخول فيسبوك. تم الإيقاف.');
+        await sendTelegramAlert(msg);
+        return { success: false, count: 0, error: 'NOT_LOGGED_IN' };
+    }
 
     let successCount = 0;
     let attemptCount = 0;
@@ -893,8 +908,16 @@ async function shareToGroups(post) {
 
                 // في أول محاولة ناجحة لفتح النافذة: اكتشاف كل المجموعات الحية وبناء قائمة التدوير المتنوعة بدون تكرار
                 if (targetQueue.length === 0) {
-                    const discoveredGroups = await discoverLivePickerGroups(page);
+                    let discoveredGroups = await discoverLivePickerGroups(page);
                     console.log(`📋 [Live Discovery] تم اكتشاف ${discoveredGroups.length} مجموعة متاحة للنشر عبر الصفحة.`);
+
+                    // الجروبات اللي اتعلّم عليها من الموقع بس (لو فيه اختيار)
+                    const selectedNorm = new Set((post.selectedGroups || []).map(normalizeGroupName).filter(Boolean));
+                    if (selectedNorm.size > 0) {
+                        const filtered = discoveredGroups.filter(g => selectedNorm.has(g.normalizedName));
+                        console.log(`☑️ [Selected Groups] ${filtered.length} من ${selectedNorm.size} جروب مختار موجودين في قائمة الصفحة.`);
+                        discoveredGroups = filtered;
+                    }
                     if (discoveredGroups.length === 0) {
                         console.warn('⚠️ لم يتم العثور على مجموعات في نافذة الاختيار.');
                         await page.keyboard.press('Escape');
@@ -1255,8 +1278,10 @@ async function shareToGroups(post) {
 
     if (sharedGroupNames.length > 0) {
         rotationState.lastBatchGroups = sharedGroupNames.map(g => normalizeGroupName(g.name));
-        const totalKnown = rotationState.discoveredGroups?.length || 0;
-        if (totalKnown > 0 && rotationState.usedInCurrentCycle.length >= totalKnown) {
+        const knownNorm = new Set((rotationState.discoveredGroups || []).map(normalizeGroupName));
+        const totalKnown = knownNorm.size;
+        const usedOfKnown = rotationState.usedInCurrentCycle.filter(n => knownNorm.has(normalizeGroupName(n))).length;
+        if (totalKnown > 0 && usedOfKnown >= totalKnown) {
             rotationState.cycleNumber = (rotationState.cycleNumber || 1) + 1;
             rotationState.usedInCurrentCycle = [];
         }
@@ -1311,8 +1336,50 @@ async function shareToGroups(post) {
     return { success: true, count: successCount, attempts: attemptCount, groups: sharedGroupNames, headline };
 }
 
+// قراءة كل الجروبات اللي الصفحة منضمة ليها (من نافذة "مشاركة في مجموعة") من غير ما ينشر حاجة
+async function scanPageGroups(pageCfg) {
+    activePage = normalizePageCfg(pageCfg);
+    const puppeteer = await getPuppeteer();
+    const browser = await puppeteer.launch({
+        executablePath: CHROME_PATH,
+        userDataDir: SESSION_DIR,
+        headless: showBrowserLive() ? false : 'new',
+        defaultViewport: null,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-notifications', '--window-size=1280,1000']
+    });
+    activeBrowser = browser;
+    try {
+        const page = await browser.newPage();
+        await page.setViewport({ width: 1440, height: 950 });
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0');
+        await ensurePageProfileActive(page);
+
+        const loggedOut = await page.evaluate(() =>
+            Boolean(document.querySelector('input[name="email"], input[name="pass"], form[action*="login"]'))
+        ).catch(() => false);
+        if (loggedOut) return { success: false, error: 'NOT_LOGGED_IN', groups: [] };
+
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            const clicked = await findAndClickPostShareButton(page, null, null);
+            if (!clicked) continue;
+            const opened = await openGroupPickerFromShareMenu(page);
+            if (!opened) { await page.keyboard.press('Escape'); continue; }
+            const groups = await discoverLivePickerGroups(page);
+            await page.keyboard.press('Escape');
+            if (groups.length > 0) {
+                return { success: true, groups: groups.map(g => ({ name: g.name, privacy: g.badge || '' })) };
+            }
+        }
+        return { success: false, error: 'PICKER_NOT_FOUND', groups: [] };
+    } finally {
+        try { await browser.close(); } catch (e) {}
+        activeBrowser = null;
+    }
+}
+
 module.exports = {
     shareToGroups,
+    scanPageGroups,
     generateViralHookWithGroq,
     sendTelegramAlert,
     abortCurrentSharing,

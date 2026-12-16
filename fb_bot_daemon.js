@@ -1,4 +1,4 @@
-const { shareToGroups, sendTelegramAlert, abortCurrentSharing } = require('./fb_auto_worker');
+const { shareToGroups, scanPageGroups, sendTelegramAlert, abortCurrentSharing } = require('./fb_auto_worker');
 const boosterService = require('./booster_service');
 const fs = require('fs');
 const path = require('path');
@@ -374,39 +374,122 @@ async function triggerCloudScheduler() {
     } catch (e) {}
 }
 
-// 5.5 🌐 مزامنة صفحات النشر في الجروبات من موقع agent.raslans.net
-// الإعدادات بتتحفظ من الموقع في حساب owner_user_id، وبتتكتب هنا في client_config.json
+// 5.5 🌐 مزامنة صفحات وجروبات النشر من موقع agent.raslans.net
+// أي حساب في الموقع فعّل صفحات للنشر في الجروبات، البوت ده بيخدمه (حساب فيسبوك اللي في بروفايل البوت لازم يكون أدمن على الصفحة).
+function getSupabaseForBot() {
+    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return null;
+    const { createClient } = require('@supabase/supabase-js');
+    return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
+let pendingGroupScans = [];
+
 async function syncGroupShareSettingsFromSite() {
     try {
+        const sb = getSupabaseForBot();
+        if (!sb) return;
         const cfg = JSON.parse(fs.readFileSync(CLIENT_CONFIG_PATH, 'utf8'));
-        if (!cfg.owner_user_id || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
 
-        const { createClient } = require('@supabase/supabase-js');
-        const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-        const { data: row } = await sb.from('user_profiles')
-            .select('selected_pages, auto_reply_config')
-            .eq('id', cfg.owner_user_id)
-            .maybeSingle();
-        const share = row?.auto_reply_config?.group_share;
-        if (!row || !share) return; // لسه محدش حفظ من الموقع: نسيب الإعدادات المحلية زي ما هي
+        const { data: rows, error } = await sb.from('user_profiles').select('id, selected_pages, auto_reply_config');
+        if (error || !Array.isArray(rows)) return;
+        const accounts = rows.filter(r => r.auto_reply_config && r.auto_reply_config.group_share);
+        if (accounts.length === 0) return; // لسه محدش حفظ من الموقع: نسيب الإعدادات المحلية
 
-        const enabledIds = new Set((share.enabledPageIds || []).map(String));
         const oldPages = Array.isArray(cfg.pages) ? cfg.pages : [];
-        const pages = (row.selected_pages || []).filter(p => p && p.id).map(p => {
-            const id = String(p.id);
-            const old = oldPages.find(o => String(o.id) === id);
-            return { id, name: p.name || old?.name || id, url: old?.url || `https://www.facebook.com/${id}`, enabled: enabledIds.has(id) };
-        });
+        const pagesById = new Map();
+        const scans = [];
+        let groupsPerPost = 8;
+        let showBrowser = false;
 
-        const next = { ...cfg, pages, groups_per_post: share.groupsPerPost || 8, show_browser: share.showBrowser === true };
+        for (const acc of accounts) {
+            const share = acc.auto_reply_config.group_share;
+            const enabledIds = new Set((share.enabledPageIds || []).map(String));
+            const pageGroups = share.pageGroups || {};
+            const scanReq = share.scanRequests || {};
+            if (enabledIds.size > 0) {
+                groupsPerPost = share.groupsPerPost || groupsPerPost;
+                showBrowser = showBrowser || share.showBrowser === true;
+            }
+            for (const p of (acc.selected_pages || [])) {
+                if (!p || !p.id) continue;
+                const id = String(p.id);
+                const enabled = enabledIds.has(id);
+                const old = oldPages.find(o => String(o.id) === id);
+                const pg = pageGroups[id] || {};
+                const entry = {
+                    id,
+                    name: p.name || old?.name || id,
+                    url: old?.url || `https://www.facebook.com/${id}`,
+                    enabled,
+                    userId: acc.id,
+                    groupsPerPost: share.groupsPerPost || 8,
+                    selectedGroups: Array.isArray(pg.selected) ? pg.selected : []
+                };
+                const prev = pagesById.get(id);
+                if (!prev || (!prev.enabled && enabled)) pagesById.set(id, entry);
+
+                // فحص الجروبات: أول مرة الصفحة تتفعّل، أو لما المستخدم يدوس "تحديث قائمة الجروبات"
+                const requestedAt = scanReq[id] ? new Date(scanReq[id]).getTime() : 0;
+                const scannedAt = pg.scannedAt ? new Date(pg.scannedAt).getTime() : 0;
+                if (enabled && (!scannedAt || requestedAt > scannedAt)) {
+                    scans.push({ userId: acc.id, page: entry });
+                }
+            }
+        }
+
+        const pages = Array.from(pagesById.values());
+        const next = { ...cfg, pages, groups_per_post: groupsPerPost, show_browser: showBrowser };
         if (JSON.stringify(next) !== JSON.stringify(cfg)) {
             fs.writeFileSync(CLIENT_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8');
             clientCfg = next;
-            const on = pages.filter(p => p.enabled).map(p => p.name).join('، ') || 'ولا صفحة';
-            console.log(`🌐 [Site Sync] تم تحديث صفحات النشر من الموقع: ${on} | ${next.groups_per_post} جروب لكل بوست | معاينة حية: ${next.show_browser ? 'نعم' : 'لا'}`);
+            const on = pages.filter(p => p.enabled).map(p => `${p.name} (${p.selectedGroups.length ? p.selectedGroups.length + ' جروب مختار' : 'كل الجروبات'})`).join('، ') || 'ولا صفحة';
+            console.log(`🌐 [Site Sync] صفحات النشر من الموقع: ${on} | ${groupsPerPost} جروب لكل بوست | معاينة حية: ${showBrowser ? 'نعم' : 'لا'}`);
         }
+        pendingGroupScans = scans;
     } catch (e) {
         console.warn('[Site Sync] تعذر مزامنة صفحات النشر من الموقع:', e.message);
+    }
+}
+
+// تشغيل فحص الجروبات المطلوب ورفع القائمة للموقع
+async function runPendingGroupScans() {
+    if (pendingGroupScans.length === 0) return;
+    const sb = getSupabaseForBot();
+    if (!sb) return;
+    const job = pendingGroupScans.shift();
+    console.log(`🔎 [Group Scan] جاري قراءة الجروبات اللي صفحة ${job.page.name} منضمة ليها...`);
+
+    let result;
+    try {
+        result = await scanPageGroups(job.page);
+    } catch (e) {
+        result = { success: false, error: e.message, groups: [] };
+    }
+
+    try {
+        const { data: row } = await sb.from('user_profiles').select('auto_reply_config').eq('id', job.userId).maybeSingle();
+        const cfg = (row && row.auto_reply_config) || {};
+        cfg.group_share = cfg.group_share || {};
+        cfg.group_share.pageGroups = cfg.group_share.pageGroups || {};
+        const prev = cfg.group_share.pageGroups[job.page.id] || {};
+        cfg.group_share.pageGroups[job.page.id] = {
+            ...prev,
+            available: result.success ? result.groups : (prev.available || []),
+            scannedAt: new Date().toISOString(),
+            scanError: result.success ? null : (result.error || 'SCAN_FAILED')
+        };
+        await sb.from('user_profiles').update({ auto_reply_config: cfg }).eq('id', job.userId);
+    } catch (e) {
+        console.warn('[Group Scan] تعذر رفع قائمة الجروبات للموقع:', e.message);
+    }
+
+    if (result.success) {
+        console.log(`✅ [Group Scan] ${job.page.name}: لقيت ${result.groups.length} جروب ورفعتهم للموقع.`);
+    } else {
+        console.warn(`⚠️ [Group Scan] ${job.page.name}: فشل الفحص (${result.error}).`);
+        if (result.error === 'NOT_LOGGED_IN') {
+            await sendTelegramAlert(`⚠️ <b>بوت الجروبات مش مسجّل دخول فيسبوك</b>\nمش قادر أقرا جروبات صفحة ${job.page.name}.\nشغّل login_bot.bat وادخل بالحساب اللي بيدير الصفحة.`);
+        }
     }
 }
 
@@ -414,6 +497,11 @@ async function syncGroupShareSettingsFromSite() {
 async function checkAndSharePendingPosts() {
     if (isProcessing) return;
     await syncGroupShareSettingsFromSite();
+    if (pendingGroupScans.length > 0) {
+        isProcessing = true;
+        try { await runPendingGroupScans(); } finally { isProcessing = false; }
+        return;
+    }
     if (!isGroupSharingEnabled()) {
         return;
     }
@@ -502,7 +590,9 @@ async function checkAndSharePendingPosts() {
                     url: postUrl,
                     content: postContent,
                     hook: postContent,
-                    pageCfg
+                    pageCfg,
+                    selectedGroups: pageCfg && Array.isArray(pageCfg.selectedGroups) ? pageCfg.selectedGroups : [],
+                    targetCount: pageCfg && pageCfg.groupsPerPost ? pageCfg.groupsPerPost : undefined
                 });
 
                 if (result && (result.count > 0 || result.stoppedByUser || (targetPost.groups_retry_count || 0) >= 2)) {

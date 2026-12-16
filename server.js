@@ -3850,9 +3850,24 @@ app.get('/api/group-share/settings', async (req, res) => {
             .maybeSingle();
         const share = userRow?.auto_reply_config?.group_share || {};
         const enabledIds = new Set((share.enabledPageIds || []).map(String));
+        const pageGroups = share.pageGroups || {};
+        const scanRequests = share.scanRequests || {};
         const pages = (userRow?.selected_pages || [])
             .filter(p => p && p.id)
-            .map(p => ({ id: String(p.id), name: p.name || String(p.id), enabled: enabledIds.has(String(p.id)) }));
+            .map(p => {
+                const id = String(p.id);
+                const pg = pageGroups[id] || {};
+                return {
+                    id,
+                    name: p.name || id,
+                    enabled: enabledIds.has(id),
+                    availableGroups: Array.isArray(pg.available) ? pg.available : [],
+                    selectedGroups: Array.isArray(pg.selected) ? pg.selected : [],
+                    scannedAt: pg.scannedAt || null,
+                    scanError: pg.scanError || null,
+                    scanRequestedAt: scanRequests[id] || null
+                };
+            });
         res.json({
             success: true,
             pages,
@@ -3866,7 +3881,7 @@ app.get('/api/group-share/settings', async (req, res) => {
 
 app.post('/api/group-share/settings', async (req, res) => {
     try {
-        const { userId, enabledPageIds, groupsPerPost, showBrowser } = req.body || {};
+        const { userId, enabledPageIds, groupsPerPost, showBrowser, selectedGroupsByPage, scanPageId } = req.body || {};
         if (!userId || !supabaseAdmin) {
             return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول.' });
         }
@@ -3883,10 +3898,41 @@ app.post('/api/group-share/settings', async (req, res) => {
         const count = Math.min(30, Math.max(1, Math.floor(Number(groupsPerPost) || 8)));
 
         const cfg = userRow.auto_reply_config || {};
+        const prevShare = cfg.group_share || {};
+        const pageGroups = { ...(prevShare.pageGroups || {}) };
+        const scanRequests = { ...(prevShare.scanRequests || {}) };
+
+        // طلب "تحديث قائمة الجروبات" لصفحة واحدة بس، من غير ما نغيّر باقي الإعدادات
+        if (scanPageId) {
+            if (!ownIds.has(String(scanPageId))) {
+                return res.status(400).json({ success: false, message: 'الصفحة دي مش مربوطة بحسابك.' });
+            }
+            scanRequests[String(scanPageId)] = new Date().toISOString();
+            cfg.group_share = { ...prevShare, scanRequests };
+            await supabaseAdmin
+                .from('user_profiles')
+                .update({ auto_reply_config: cfg, updated_at: new Date().toISOString() })
+                .eq('id', userId);
+            return res.json({ success: true, scanRequested: true });
+        }
+
+        if (selectedGroupsByPage && typeof selectedGroupsByPage === 'object') {
+            for (const [pid, names] of Object.entries(selectedGroupsByPage)) {
+                if (!ownIds.has(String(pid)) || !Array.isArray(names)) continue;
+                pageGroups[String(pid)] = {
+                    ...(pageGroups[String(pid)] || {}),
+                    selected: names.map(n => String(n).slice(0, 300)).slice(0, 500)
+                };
+            }
+        }
+
         cfg.group_share = {
+            ...prevShare,
             enabledPageIds: cleanIds,
             groupsPerPost: count,
             showBrowser: showBrowser === true,
+            pageGroups,
+            scanRequests,
             updatedAt: new Date().toISOString()
         };
         await supabaseAdmin
