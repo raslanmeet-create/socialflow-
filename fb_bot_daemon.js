@@ -61,7 +61,17 @@ function setGroupSharingEnabled(enabled) {
         console.log(`⚙️ [إعدادات المجموعات] تم ضبط ميزة مشاركة الجروبات: ${enabled ? 'مفعلة ✅' : 'موقوفة مؤقتاً ⏸️'}`);
     } catch (e) {}
 }
-const PAGE_NAME = clientCfg.page_name || 'Raslans Marketing - رسلان للتسويق';
+// الصفحات اللي البوت بينشر باسمها في الجروبات (بتتظبط من choose_pages.bat)
+// بتتقري من جديد كل دورة، فأي تغيير بيسري من غير إعادة تشغيل
+const DEFAULT_PAGES = [{ id: '1036372629556993', name: 'Raslans Marketing', url: 'https://www.facebook.com/RaslansMarketing', enabled: true }];
+function loadEnabledPages() {
+    try {
+        const cfg = JSON.parse(fs.readFileSync(CLIENT_CONFIG_PATH, 'utf8'));
+        if (Array.isArray(cfg.pages)) return cfg.pages.filter(p => p && p.id && p.enabled !== false);
+    } catch (e) {}
+    return DEFAULT_PAGES;
+}
+const PAGE_NAME = loadEnabledPages().map(p => p.name).join(' + ') || 'لا توجد صفحات مفعّلة';
 
 console.log('======================================================');
 console.log('🤖 بوت النشر الآلي في مجموعات فيسبوك (SocialFlow Bot)');
@@ -289,20 +299,21 @@ async function pollTelegramCommands() {
 // دالة مساعدة لاستخراج رابط فيسبوك الصحيح للمنشور
 function getValidPostUrl(post) {
     const rawIdSuffix = String(post.id || '').replace(/^post_/, '');
-    const fbPostId = post.publishResults?.facebook?.post_id || post.publishResults?.facebook?.id || post.publishResults?.facebook?.feed?.id;
+    const pageBase = post.pageId ? `https://www.facebook.com/${post.pageId}` : 'https://www.facebook.com/RaslansMarketing';
+    const fbPostId = post.publishResults?.facebook?.feed?.post_id || post.publishResults?.facebook?.post_id || post.publishResults?.facebook?.id || post.publishResults?.facebook?.feed?.id;
     if (fbPostId) {
         const cleanId = String(fbPostId).includes('_') ? String(fbPostId).split('_')[1] : String(fbPostId);
         if (/^\d+$/.test(cleanId)) {
-            return `https://www.facebook.com/RaslansMarketing/posts/${cleanId}`;
+            return `${pageBase}/posts/${cleanId}`;
         }
     }
     if (post.postUrl && post.postUrl.startsWith('http') && !post.postUrl.includes('post_') && (!rawIdSuffix || !post.postUrl.endsWith('/' + rawIdSuffix))) {
         return post.postUrl;
     }
     if (/^\d+$/.test(rawIdSuffix)) {
-        return `https://www.facebook.com/RaslansMarketing/posts/${rawIdSuffix}`;
+        return `${pageBase}/posts/${rawIdSuffix}`;
     }
-    return post.postUrl || `https://www.facebook.com/RaslansMarketing/posts/122138622938889779`;
+    return post.postUrl || pageBase;
 }
 
 // 4. 🔄 مزامنة المنشورات من السيرفر السحابي (Supabase عبر API)
@@ -379,10 +390,16 @@ async function checkAndSharePendingPosts() {
         const posts = JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8'));
         const now = Date.now();
         const MAX_POST_AGE_MS = 3 * 60 * 60 * 1000; // معالجة المنشورات الحديثة فقط (آخر 3 ساعات)
+        const enabledPages = loadEnabledPages();
+        const enabledPageIds = new Set(enabledPages.map(p => String(p.id)));
+        const boosterEnabled = clientCfg.booster_enabled === true || (() => {
+            try { return JSON.parse(fs.readFileSync(CLIENT_CONFIG_PATH, 'utf8')).booster_enabled === true; } catch (e) { return false; }
+        })();
 
-        // البحث عن أي منشور جديد منشور رسمياً ولم يُعزز أو لم يُشارك بعد
+        // البحث عن أي منشور جديد منشور رسمياً على صفحة من الصفحات المختارة ولم يُشارك بعد
         const targetPost = posts.find(p => {
             if (p.status !== 'PUBLISHED') return false;
+            if (!enabledPageIds.has(String(p.pageId || ''))) return false;
             const postTime = new Date(p.publishedAt || p.createdAt || 0).getTime();
             const isRecent = (now - postTime) < MAX_POST_AGE_MS;
 
@@ -397,7 +414,7 @@ async function checkAndSharePendingPosts() {
                 return !p.booster_auto_done;
             }
 
-            return (!p.groups_auto_shared || !p.booster_auto_done);
+            return !p.groups_auto_shared || (boosterEnabled && !p.booster_auto_done);
         });
 
         if (targetPost) {
@@ -412,7 +429,8 @@ async function checkAndSharePendingPosts() {
 
             // 1. 🚀 تشغيل معزز التفاعل التلقائي بالحسابات المتعددة وتوليد تعليقات Groq AI
             const boosterCfg = boosterService.loadBoosterConfig();
-            if (boosterCfg.autoBoostNewPosts && !targetPost.booster_auto_done) {
+            // المعزز بيستخدم حسابات شخصية، فموقوف إلا لو booster_enabled = true في client_config.json
+            if (boosterEnabled && boosterCfg.autoBoostNewPosts && !targetPost.booster_auto_done) {
                 console.log(`🚀 [Auto-Booster] بدء تعزيز المنشور تلقائياً بالحسابات المتعددة وتوليد تعليقات Groq AI...`);
                 try {
                     await sendTelegramAlert(
@@ -442,10 +460,12 @@ async function checkAndSharePendingPosts() {
 
             // 2. 📢 النشر في مجموعات فيسبوك (AI Hunter Groups)
             if (!targetPost.groups_auto_shared && isGroupSharingEnabled()) {
+                const pageCfg = enabledPages.find(pg => String(pg.id) === String(targetPost.pageId));
                 const result = await shareToGroups({
                     url: postUrl,
                     content: postContent,
-                    hook: postContent
+                    hook: postContent,
+                    pageCfg
                 });
 
                 if (result && (result.count > 0 || result.stoppedByUser || (targetPost.groups_retry_count || 0) >= 2)) {

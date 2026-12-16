@@ -43,6 +43,43 @@ const CHAT_ID = clientCfg.telegram_chat_id || (!isClient ? (process.env.TELEGRAM
 const GROQ_API_KEY = (!isClient ? (process.env.GROQ_API_KEY || '') : '') || clientCfg.groq_api_key || '';
 const PAGE_NAME = clientCfg.page_name || (!isClient ? 'Raslans Marketing - رسلان للتسويق' : 'صفحتك على فيسبوك');
 
+// ========================================================
+// 🏢 دعم أكثر من صفحة تجارية: الصفحة النشطة تتحدد مع كل منشور
+// ========================================================
+const DEFAULT_PAGE = {
+    id: '1036372629556993',
+    name: 'Raslans Marketing',
+    url: 'https://www.facebook.com/RaslansMarketing'
+};
+let activePage = { ...DEFAULT_PAGE };
+
+function normalizePageCfg(pageCfg) {
+    if (!pageCfg || !pageCfg.id) return { ...DEFAULT_PAGE };
+    return {
+        id: String(pageCfg.id),
+        name: pageCfg.name || 'الصفحة',
+        url: (pageCfg.url && pageCfg.url.startsWith('http')) ? pageCfg.url.replace(/\/+$/, '') : `https://www.facebook.com/${pageCfg.id}`
+    };
+}
+
+// سجل التدوير والتاريخ منفصل لكل صفحة (صفحة رسلان تحتفظ بملفاتها القديمة)
+function rotationStatePath() {
+    return activePage.id === DEFAULT_PAGE.id ? ROTATION_STATE_PATH : path.join(__dirname, `group_rotation_state_${activePage.id}.json`);
+}
+function historyPath() {
+    return activePage.id === DEFAULT_PAGE.id ? HISTORY_PATH : path.join(__dirname, `share_history_${activePage.id}.json`);
+}
+
+// عدد الجروبات لكل منشور (من client_config.json، الافتراضي 8)
+function groupsPerPost() {
+    try {
+        const cfg = JSON.parse(fs.readFileSync(CLIENT_CONFIG_PATH, 'utf8'));
+        const n = Number(cfg.groups_per_post);
+        if (n >= 1 && n <= 30) return Math.floor(n);
+    } catch (e) {}
+    return 8;
+}
+
 let isAbortRequested = false;
 let activeBrowser = null;
 
@@ -158,13 +195,13 @@ async function generateViralHookWithGroq(postCaption) {
     }
 
     const firstLine = (postCaption || '').split('\n').map(l => l.trim()).filter(Boolean)[0] || '';
-    return firstLine.replace(/https?:\/\/\S+/g, '').replace(/#\S+/g, '').trim() || 'خدمات تسويق وتوثيق الحسابات الإعلانية على Meta 🚀';
+    return firstLine.replace(/https?:\/\/\S+/g, '').replace(/#\S+/g, '').trim() || `${activePage.name} 🚀`;
 }
 
-// دالة التأكد من تفعيل الملف الشخصي للصفحة التجارية (Raslans Marketing)
+// دالة التأكد من تفعيل الملف الشخصي للصفحة التجارية النشطة
 async function ensurePageProfileActive(page) {
     try {
-        await page.goto('https://www.facebook.com/RaslansMarketing', { waitUntil: 'domcontentloaded', timeout: 35000 });
+        await page.goto(activePage.url, { waitUntil: 'domcontentloaded', timeout: 35000 });
         await new Promise(r => setTimeout(r, 3500));
 
         const needsSwitch = await page.evaluate(() => {
@@ -182,19 +219,19 @@ async function ensurePageProfileActive(page) {
         });
 
         if (needsSwitch) {
-            console.log('🔄 جاري التبديل لهوية الصفحة التجارية (Raslans Marketing)...');
+            console.log(`🔄 جاري التبديل لهوية الصفحة التجارية (${activePage.name})...`);
             await new Promise(r => setTimeout(r, 2500));
-            await page.evaluate(() => {
+            await page.evaluate((pageName) => {
                 const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                const sDialog = dialogs.find(d => (d.innerText || '').includes('تبديل الملفات الشخصية') || (d.innerText || '').includes('بدّل إلى Raslans Marketing'));
+                const sDialog = dialogs.find(d => (d.innerText || '').includes('تبديل الملفات الشخصية') || (d.innerText || '').includes('بدّل إلى ' + pageName) || (d.innerText || '').includes('Switch profiles'));
                 if (sDialog) {
                     const btns = Array.from(sDialog.querySelectorAll('div[role="button"], div[tabindex="0"]'));
-                    const switchBtn = btns.find(b => (b.innerText || '').trim() === 'تبديل');
+                    const switchBtn = btns.find(b => ['تبديل', 'Switch'].includes((b.innerText || '').trim()));
                     if (switchBtn) switchBtn.click();
                 }
-            });
+            }, activePage.name);
             await new Promise(r => setTimeout(r, 6000));
-            console.log('✅ تم التبديل بنجاح للصفحة التجارية!');
+            console.log(`✅ تم التبديل بنجاح لهوية صفحة ${activePage.name}!`);
         }
     } catch (e) {
         console.warn('Profile check note:', e.message);
@@ -232,6 +269,8 @@ function shuffleArray(arr) {
 
 // تحميل حالة التدوير المستمرة (مع التهيئة الأولية من share_history.json لضمان عدم تكرار المجموعات السابقة فوراً)
 function loadRotationState() {
+    const ROTATION_STATE_PATH = rotationStatePath();
+    const HISTORY_PATH = historyPath();
     if (fs.existsSync(ROTATION_STATE_PATH)) {
         try {
             const parsed = JSON.parse(fs.readFileSync(ROTATION_STATE_PATH, 'utf8'));
@@ -285,7 +324,7 @@ function loadRotationState() {
 
 function saveRotationState(state) {
     try {
-        fs.writeFileSync(ROTATION_STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
+        fs.writeFileSync(rotationStatePath(), JSON.stringify(state, null, 2), 'utf8');
     } catch (e) {
         console.warn('⚠️ تعذر حفظ حالة التدوير:', e.message);
     }
@@ -352,10 +391,11 @@ function buildKnownGroupUrlMap() {
 
 // الانتقال النظيف إلى صفحة Raslans Marketing وإيجاد زر المشاركة للمنشور المستهدف (يدعم العربية والإنجليزية وعداد المشاركات)
 async function findAndClickPostShareButton(page, targetPostUrl, postText) {
-    const targetPageUrl = 'https://www.facebook.com/RaslansMarketing';
-    if (!page.url().includes('facebook.com/RaslansMarketing')) {
+    const targetPageUrl = activePage.url;
+    if (!page._sfLandedUrl || !page.url().startsWith(page._sfLandedUrl)) {
         await page.goto(targetPageUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
         await new Promise(r => setTimeout(r, 4000));
+        page._sfLandedUrl = page.url().split('#')[0];
     } else {
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
         await new Promise(r => setTimeout(r, 3000));
@@ -382,7 +422,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
             await new Promise(r => setTimeout(r, 1200));
         }
 
-        const scrolledIntoView = await page.evaluate((targetUrl, postText) => {
+        const scrolledIntoView = await page.evaluate((targetUrl, postText, pageName) => {
             const articles = Array.from(document.querySelectorAll('div[role="feed"] > div, div[role="article"]'));
             let postIdentifier = null;
             const match = (targetUrl || '').match(/posts\/([a-zA-Z0-9]+)/);
@@ -408,7 +448,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
             if (!matchedArt) {
                 matchedArt = articles.find(art => {
                     const t = (art.innerText || '').trim();
-                    return t.includes('Raslans Marketing') && (t.includes('س') || t.includes('د') || t.includes('SocialBot'));
+                    return t.includes(pageName) && (t.includes('س') || t.includes('د') || t.includes('SocialBot'));
                 });
             }
 
@@ -440,7 +480,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
                 return true;
             }
             return false;
-        }, targetPostUrl, postText);
+        }, targetPostUrl, postText, activePage.name);
 
         if (scrolledIntoView) {
             await new Promise(r => setTimeout(r, 450));
@@ -742,7 +782,8 @@ async function findAndClickSpecificGroupInPicker(page, targetNormalizedName, tar
 async function shareToGroups(post) {
     const isDryRun = Boolean(post.dryRun);
     console.log(`\n======================================================`);
-    console.log(`🚀 بدء المشاركة الرسمية في المجموعات باسم (${PAGE_NAME})${isDryRun ? ' [وضع اختبار غير منشور]' : ''}...`);
+    activePage = normalizePageCfg(post.pageCfg);
+    console.log(`🚀 بدء المشاركة الرسمية في المجموعات باسم (${activePage.name})${isDryRun ? ' [وضع اختبار غير منشور]' : ''}...`);
     console.log(`📌 رابط المنشور الأصلي: ${post.url}`);
     console.log(`======================================================\n`);
 
@@ -750,7 +791,7 @@ async function shareToGroups(post) {
     const knownGroupUrlMap = buildKnownGroupUrlMap();
 
     // تحديد هدف عدد المشاركات عشوائياً بين 10 إلى 15 مشاركة ناجحة ومؤكدة (متفاوت وليس ثابتاً)
-    const TARGET_SUCCESS_COUNT = post.targetCount || (Math.floor(Math.random() * (15 - 10 + 1)) + 10);
+    const TARGET_SUCCESS_COUNT = post.targetCount || groupsPerPost();
 
     // 1. 🤖 توليد الخطاف التسويقي الذكي بالذكاء الاصطناعي من كابشن المنشور
     const headline = await generateViralHookWithGroq(post.content || post.hook);
@@ -759,8 +800,8 @@ async function shareToGroups(post) {
     if (!isDryRun) {
         const startMsg = `🚀 <b>سأبدأ الآن النشر في مجموعات فيسبوك...</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━\n` +
-            `🏢 <b>الناشر:</b> ${PAGE_NAME}\n` +
-            `🎯 <b>الهدف المجدول لهذه الدفعة:</b> ${TARGET_SUCCESS_COUNT} مشاركة ناجحة ومؤكدة (متفاوتة بين 10 إلى 15) ✅\n` +
+            `🏢 <b>الناشر:</b> ${activePage.name}\n` +
+            `🎯 <b>الهدف المجدول لهذه الدفعة:</b> ${TARGET_SUCCESS_COUNT} مشاركة ناجحة ومؤكدة ✅\n` +
             `🔄 <b>آلية التنويع الذكية:</b> دورة شاملة على كل المجموعات بدون تكرار (الدورة الحالية #${rotationState.cycleNumber}) 🛡️\n` +
             `⏱️ <b>فاصل الأمان الذكي:</b> عشوائي بين 30 إلى 60 ثانية لحماية الحساب تماماً\n` +
             `💡 <b>الخطاف التسويقي (من Groq AI):</b>\n<code>${headline}</code>\n\n` +
@@ -1163,7 +1204,7 @@ async function shareToGroups(post) {
                 const singleProgressMsg = `✅ <b>[${successCount}/${TARGET_SUCCESS_COUNT}] تم النشر بنجاح!</b>\n` +
                     `━━━━━━━━━━━━━━━━━━━━\n` +
                     `👥 <b>المجموعة:</b> ${finalGroupName}\n` +
-                    `🏢 <b>الناشر:</b> ${PAGE_NAME}\n` +
+                    `🏢 <b>الناشر:</b> ${activePage.name}\n` +
                     `🎯 <b>حالة التقدم:</b> (${successCount} من ${TARGET_SUCCESS_COUNT} مجموعات ناجحة)\n` +
                     `⏰ <b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG')}\n` +
                     `🛡️ تم إرسال المشاركة الرسمية بنجاح إلى فيسبوك.\n\n` +
@@ -1232,6 +1273,7 @@ async function shareToGroups(post) {
 
     try {
         let history = [];
+        const HISTORY_PATH = historyPath();
         if (fs.existsSync(HISTORY_PATH)) {
             try { history = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf8')); } catch (e) {}
         }
@@ -1252,7 +1294,7 @@ async function shareToGroups(post) {
     const finalReportMsg = `🎉 <b>انتهيت من مهمة النشر بنجاح 100%!</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
         `🎯 <b>الهدف المحقق:</b> تم النشر بنجاح في <b>${successCount} مجموعات</b> (خلال ${attemptCount} محاولة).\n` +
-        `🏢 جميع المشاركات تمت باسم: <b>${PAGE_NAME}</b>.\n` +
+        `🏢 جميع المشاركات تمت باسم: <b>${activePage.name}</b>.\n` +
         `🔄 <b>الدورة الحالية:</b> #${rotationState.cycleNumber} (${rotationState.usedInCurrentCycle.length}/${rotationState.discoveredGroups?.length || '?'} مجموعة مغطاة بدون تكرار).\n` +
         `💡 <b>الخطاف التسويقي:</b>\n<code>${headline}</code>\n\n` +
         `👥 <b>قائمة المجموعات التي تم النشر فيها:</b>\n${groupsList || 'تم النشر في المجموعات بنجاح'}\n\n` +
