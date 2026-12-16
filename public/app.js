@@ -4660,7 +4660,22 @@ function gsRenderTabs() {
         </label>`;
     }).join('');
 
-    body.innerHTML = `
+    const mode = p.captionMode === 'exact' ? 'exact' : 'ai';
+    const captionBox = `
+        <div class="gs-box">
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">✍️ الكلام اللي بيتكتب مع المشاركة في الجروب</div>
+            <label style="display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 4px 0; cursor: pointer;">
+                <input type="radio" name="gsCaptionMode" value="ai" ${mode === 'ai' ? 'checked' : ''} onchange="gsCaptionModeChanged('ai')">
+                <span><b>كابشن وهاشتاجات بالذكاء الاصطناعي</b><br><span style="font-size: 12px; color: var(--text-secondary);">بيفهم موضوع البوست من الكابشن، ونشاط الصفحة من تحليل الموقع اللي في الرد التلقائي، وبيكتب كابشن وهاشتاجات مناسبين.</span></span>
+            </label>
+            <label style="display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 4px 0; cursor: pointer;">
+                <input type="radio" name="gsCaptionMode" value="exact" ${mode === 'exact' ? 'checked' : ''} onchange="gsCaptionModeChanged('exact')">
+                <span><b>كلام البوست زي ما هو</b><br><span style="font-size: 12px; color: var(--text-secondary);">نفس كابشن البوست الأصلي من غير أي تغيير.</span></span>
+            </label>
+            ${mode === 'ai' && !p.hasSiteAnalysis ? `<div style="font-size: 12px; color: #f59e0b; margin-top: 6px;">⚠️ الصفحة دي لسه مالهاش تحليل موقع، فالكابشن هيتكتب من البوست واسم الصفحة بس. <a href="#" onclick="switchTab('autoreply'); return false;">حلّل موقع الصفحة من الرد التلقائي</a> عشان الكابشن يبقى أدق.</div>` : ''}
+        </div>`;
+
+    body.innerHTML = captionBox + `
         <div class="gs-box" id="gsTgBox">
             <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">📲 تيليجرام الصفحة ${tgLinked ? '<span style="font-size: 11px; color: #10b981;">✓ مربوط</span>' : '<span style="font-size: 11px; color: #f59e0b;">مش مربوط: الصفحة دي مش هيوصلها إشعارات</span>'}</div>
             <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
@@ -4712,6 +4727,16 @@ function gsBadgeText(p) {
     const total = (p.availableGroups || []).length;
     return n ? `${n} من ${total} مختار` : (total ? `كل الـ ${total}` : '');
 }
+
+function gsCaptionModeChanged(mode) {
+    const p = gsFindPage(gsActiveTab);
+    if (!p) return;
+    p.captionMode = mode === 'exact' ? 'exact' : 'ai';
+    p._dirtyCaption = true;
+    gsRenderTabs();
+    saveGroupSharePagesUI(false, true);
+}
+window.gsCaptionModeChanged = gsCaptionModeChanged;
 
 function gsTgChanged() {
     const p = gsFindPage(gsActiveTab);
@@ -4847,6 +4872,7 @@ async function loadGroupSharePagesUI() {
             const o = old.get(String(p.id));
             if (o && o._dirtyGroups) { p.selectedGroups = o.selectedGroups; p._dirtyGroups = true; }
             if (o && o._dirtyTg) { p.telegramChatId = o.telegramChatId; p._botDraft = o._botDraft; p._dirtyTg = true; }
+            if (o && o._dirtyCaption) { p.captionMode = o.captionMode; p._dirtyCaption = true; }
             return p;
         });
         groupShareMeta = { botSeenAt: data.botSeenAt || null, accountTelegramSet: data.accountTelegramSet === true };
@@ -4875,10 +4901,12 @@ async function saveGroupSharePagesUI(quiet, noReload) {
     const countInput = document.getElementById('groupShareCountInput');
     const showBrowser = document.getElementById('groupShareShowBrowser');
     const selectedGroupsByPage = {};
+    const captionModeByPage = {};
     const pageTelegram = {};
     groupSharePagesData.forEach(p => {
         if (p._dirtyGroups) selectedGroupsByPage[p.id] = p.selectedGroups || [];
         if (p._dirtyTg) pageTelegram[p.id] = { chatId: p.telegramChatId || '', botToken: p._botDraft || '' };
+        if (p._dirtyCaption) captionModeByPage[p.id] = p.captionMode;
     });
 
     if (btn) btn.disabled = true;
@@ -4892,12 +4920,13 @@ async function saveGroupSharePagesUI(quiet, noReload) {
                 groupsPerPost: Number(countInput ? countInput.value : 8),
                 showBrowser: showBrowser ? showBrowser.checked : false,
                 selectedGroupsByPage,
+                captionModeByPage,
                 pageTelegram
             })
         });
         const data = await res.json();
         if (data.success) {
-            groupSharePagesData.forEach(p => { delete p._dirtyGroups; delete p._dirtyTg; delete p._botDraft; });
+            groupSharePagesData.forEach(p => { delete p._dirtyGroups; delete p._dirtyTg; delete p._botDraft; delete p._dirtyCaption; });
         }
         if (statusEl && (!quiet || !data.success)) {
             statusEl.textContent = data.success ? '✓ تم الحفظ. البوت هيطبّق التغيير خلال دقيقة.' : ('❌ ' + (data.message || 'تعذر الحفظ'));

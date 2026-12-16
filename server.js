@@ -3909,7 +3909,12 @@ app.get('/api/group-share/settings', async (req, res) => {
                     scanError: pg.scanError || null,
                     scanRequestedAt: scanRequests[id] || null,
                     telegramChatId: (share.pageTelegram && share.pageTelegram[id] && share.pageTelegram[id].chatId) || '',
-                    telegramBotSet: Boolean(share.pageTelegram && share.pageTelegram[id] && share.pageTelegram[id].botToken)
+                    telegramBotSet: Boolean(share.pageTelegram && share.pageTelegram[id] && share.pageTelegram[id].botToken),
+                    captionMode: (share.pageCaptionMode && share.pageCaptionMode[id]) === 'exact' ? 'exact' : 'ai',
+                    hasSiteAnalysis: (() => {
+                        const pc = userRow?.auto_reply_config?.pages?.[id];
+                        return Boolean(pc && (pc.niche || (Array.isArray(pc.services) && pc.services.length)));
+                    })()
                 };
             });
         res.json({
@@ -3927,7 +3932,7 @@ app.get('/api/group-share/settings', async (req, res) => {
 
 app.post('/api/group-share/settings', async (req, res) => {
     try {
-        const { userId, enabledPageIds, groupsPerPost, showBrowser, selectedGroupsByPage, scanPageId, pageTelegram } = req.body || {};
+        const { userId, enabledPageIds, groupsPerPost, showBrowser, selectedGroupsByPage, scanPageId, pageTelegram, captionModeByPage } = req.body || {};
         if (!userId || !supabaseAdmin) {
             return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول.' });
         }
@@ -3984,8 +3989,18 @@ app.post('/api/group-share/settings', async (req, res) => {
             }
         }
 
+        // كلام المشاركة لكل صفحة: "exact" = كلام البوست زي ما هو، "ai" = كابشن وهاشتاجات من تحليل الموقع
+        const captionModes = { ...(prevShare.pageCaptionMode || {}) };
+        if (captionModeByPage && typeof captionModeByPage === 'object') {
+            for (const [pid, mode] of Object.entries(captionModeByPage)) {
+                if (!ownIds.has(String(pid))) continue;
+                captionModes[String(pid)] = mode === 'exact' ? 'exact' : 'ai';
+            }
+        }
+
         cfg.group_share = {
             ...prevShare,
+            pageCaptionMode: captionModes,
             pageTelegram: pageTg,
             enabledPageIds: cleanIds,
             groupsPerPost: count,

@@ -489,6 +489,23 @@ function getGraphPostId(post) {
     return /^\d+$/.test(cleanId) ? post.pageId + '_' + cleanId : null;
 }
 
+// ملخص نشاط الصفحة من تحليل الموقع اللي في الرد التلقائي (اسم المشروع، المجال، الخدمات، توجيهات إضافية)
+function buildBusinessProfile(arc, pageId, pageName) {
+    const pc = (arc && arc.pages && arc.pages[pageId]) || null;
+    if (!pc) return { pageName: pageName || '', hasSiteAnalysis: false };
+    const services = Array.isArray(pc.services)
+        ? pc.services.slice(0, 20).map(x => ({ name: String(x.name || '').slice(0, 120), details: String(x.details || '').slice(0, 300) })).filter(x => x.name)
+        : [];
+    return {
+        pageName: pageName || '',
+        projectName: String(pc.projectName || '').slice(0, 150),
+        niche: String(pc.niche || '').slice(0, 600),
+        services,
+        customPrompt: String(pc.customPrompt || '').slice(0, 1500),
+        hasSiteAnalysis: Boolean(pc.niche || services.length)
+    };
+}
+
 async function syncGroupShareSettingsFromSite() {
     try {
         const sb = getSupabaseForBot();
@@ -529,7 +546,10 @@ async function syncGroupShareSettingsFromSite() {
                     userId: acc.id,
                     groupsPerPost: share.groupsPerPost || 8,
                     selectedGroups: Array.isArray(pg.selected) ? pg.selected : [],
-                    telegram: resolvePageTelegram(share, acc.auto_reply_config, id)
+                    telegram: resolvePageTelegram(share, acc.auto_reply_config, id),
+                    // كلام المشاركة: "exact" = كلام البوست زي ما هو، "ai" = كابشن وهاشتاجات من تحليل الموقع
+                    captionMode: (share.pageCaptionMode && share.pageCaptionMode[id]) === 'exact' ? 'exact' : 'ai',
+                    businessProfile: buildBusinessProfile(acc.auto_reply_config, id, p.name)
                 };
                 const prev = pagesById.get(id);
                 if (!prev || (!prev.enabled && enabled)) pagesById.set(id, entry);
@@ -713,6 +733,8 @@ async function checkAndSharePendingPosts() {
                     content: postContent,
                     hook: postContent,
                     pageCfg,
+                    exactText: Boolean(pageCfg && pageCfg.captionMode === 'exact'),
+                    businessProfile: pageCfg ? pageCfg.businessProfile : null,
                     selectedGroups: pageCfg && Array.isArray(pageCfg.selectedGroups) ? pageCfg.selectedGroups : [],
                     graphPostId: getGraphPostId(targetPost),
                     pageToken: pageCfg ? await getPageTokenForBot(String(pageCfg.id), pageCfg.userId) : null,

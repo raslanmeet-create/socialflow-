@@ -211,6 +211,72 @@ async function generateViralHookWithGroq(postCaption) {
     return firstLine.replace(/https?:\/\/\S+/g, '').replace(/#\S+/g, '').trim() || `${activePage.name} 🚀`;
 }
 
+// كابشن + هاشتاجات للمشاركة في الجروبات: بيفهم موضوع البوست من الكابشن، ونشاط الصفحة من تحليل الموقع (الرد التلقائي)
+async function generateGroupCaption(postCaption, profile) {
+    const caption = String(postCaption || '').trim();
+    const prof = profile || {};
+    const services = (prof.services || []).map((x, i) => `${i + 1}. ${x.name}${x.details ? ' — ' + x.details : ''}`).join('\n');
+    const businessBlock = prof.hasSiteAnalysis
+        ? `اسم النشاط: ${prof.projectName || prof.pageName || ''}
+مجال النشاط: ${prof.niche || ''}
+الخدمات/المنتجات (من تحليل الموقع):
+${services || '-'}
+${prof.customPrompt ? 'ملاحظات عن النشاط:\n' + prof.customPrompt : ''}`
+        : `اسم الصفحة: ${prof.pageName || ''}
+(مفيش تحليل موقع للصفحة دي: افهم النشاط من الكابشن واسم الصفحة بس)`;
+
+    if (caption.length >= 10) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                console.log('🤖 جاري كتابة كابشن وهاشتاجات للجروبات من تحليل الموقع وكابشن البوست...');
+                const systemPrompt = `أنت كاتب محتوى سوشيال ميديا مصري محترف. هتكتب الكلام اللي هيتحط فوق مشاركة بوست في جروبات فيسبوك.
+
+معلومات النشاط:
+${businessBlock}
+
+المطلوب:
+1. اقرأ كابشن البوست وحدد موضوعه (أنهي منتج أو خدمة أو عرض بيتكلم عنه).
+2. اربط الموضوع ده بنشاط الصفحة وخدماتها من المعلومات اللي فوق، ومتخترعش خدمات أو أسعار أو عروض مش مذكورة.
+3. اكتب كابشن قصير وجذاب (من سطرين لـ 4 سطور) بلهجة مصرية طبيعية، مناسب لجمهور النشاط ده بالذات، وفيه إيموجي مناسب.
+4. بعده سطر فاضي، وبعدين من 4 لـ 7 هاشتاجات عربي وإنجليزي مناسبة لموضوع البوست والنشاط، في سطر واحد.
+5. ممنوع أي روابط أو أرقام تليفونات.
+6. اكتب الكابشن والهاشتاجات بس، من غير أي مقدمة أو شرح.`;
+                const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        model: 'openai/gpt-oss-120b',
+                        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: 'كابشن البوست:\n' + caption }],
+                        temperature: 0.7,
+                        max_tokens: 900,
+                        reasoning_effort: 'low'
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) {
+                    const msg = data.error?.message || 'Unknown error';
+                    if ((res.status === 429 || data.error?.code === 'rate_limit_exceeded') && attempt === 0) {
+                        const secMatch = msg.match(/try again in ([\d.]+)s/i);
+                        await new Promise(r => setTimeout(r, Math.min(10000, Math.max(2500, Math.ceil((secMatch ? Number(secMatch[1]) : 5) * 1000) + 500))));
+                        continue;
+                    }
+                    console.warn(`⚠️ [Groq Caption Error ${data.error?.code || res.status}]: ${msg}`);
+                }
+                let out = data.choices?.[0]?.message?.content?.trim();
+                if (out && out.length > 10) {
+                    out = out.replace(/https?:\/\/\S+/g, '').replace(/\*\*/g, '').replace(/\n{3,}/g, '\n\n').trim();
+                    console.log(`✨ الكابشن اللي هيتنشر في الجروبات:\n"${out}"`);
+                    return out;
+                }
+            } catch (err) {
+                console.warn('⚠️ تعذر كتابة الكابشن بالذكاء الاصطناعي:', err.message);
+            }
+        }
+    }
+    // لو الذكاء الاصطناعي فشل: كلام البوست نفسه
+    return caption || `${prof.pageName || activePage.name} 🚀`;
+}
+
 // دالة التأكد من تفعيل الملف الشخصي للصفحة التجارية النشطة
 // التبديل لهوية الصفحة، مع التأكد إن التبديل حصل فعلاً (لو فشل منكملش عشان مانشرش باسم صفحة تانية)
 async function ensurePageProfileActive(page) {
@@ -839,7 +905,11 @@ async function shareToGroups(post) {
     const TARGET_SUCCESS_COUNT = post.targetCount || groupsPerPost();
 
     // 1. 🤖 توليد الخطاف التسويقي الذكي بالذكاء الاصطناعي من كابشن المنشور
-    const headline = post.exactText ? String(post.content || post.hook || "") : await generateViralHookWithGroq(post.content || post.hook);
+    const headline = post.exactText
+        ? String(post.content || post.hook || "")
+        : await generateGroupCaption(post.content || post.hook, post.businessProfile || { pageName: activePage.name });
+    const headlineLabel = post.exactText ? 'كلام البوست زي ما هو' : 'الكابشن المتولد (من تحليل الموقع والبوست)';
+    const headlineHtml = String(headline).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     // 2. 📢 إشعار تيليجرام: "سأبدأ النشر الآن" مع تأكيد هدف المشاركات المتفاوت
     if (!isDryRun) {
@@ -849,7 +919,7 @@ async function shareToGroups(post) {
             `🎯 <b>الهدف المجدول لهذه الدفعة:</b> ${TARGET_SUCCESS_COUNT} مشاركة ناجحة ومؤكدة ✅\n` +
             `🔄 <b>آلية التنويع الذكية:</b> دورة شاملة على كل المجموعات بدون تكرار (الدورة الحالية #${rotationState.cycleNumber}) 🛡️\n` +
             `⏱️ <b>فاصل الأمان الذكي:</b> عشوائي بين 30 إلى 60 ثانية لحماية الحساب تماماً\n` +
-            `💡 <b>الخطاف التسويقي (من Groq AI):</b>\n<code>${headline}</code>\n\n` +
+            `💡 <b>${headlineLabel}:</b>\n${headlineHtml}\n\n` +
             `⏳ <i>سأرسل لك إشعاراً فورياً بعد كل نشر ناجح...</i>`;
         await sendTelegramAlert(startMsg);
     }
@@ -1253,6 +1323,8 @@ async function shareToGroups(post) {
                 // رابط المنشور الحقيقي في الجروب من فيسبوك نفسه (المشاركات اللي على البوست الأصلي)
                 const graphLink = await fetchLatestGroupShareLink(post, reportedShareIds);
                 if (graphLink) postPermalink = graphLink;
+                // نقبل بس لينك بوست جوه جروب (مش لينك الجروب ولا لينك البوست الأصلي)
+                if (postPermalink && !isGroupPostLink(postPermalink)) postPermalink = null;
                 const groupTrackingLink = postPermalink || realGroupUrl;
 
                 if (postPermalink) {
@@ -1264,7 +1336,7 @@ async function shareToGroups(post) {
                 sharedGroupNames.push({
                     name: finalGroupName,
                     groupUrl: realGroupUrl,
-                    postUrl: groupTrackingLink
+                    postUrl: postPermalink || null
                 });
 
                 // تحديث سجل الدورة المستمر فوراً بعد كل نشر ناجح لمنع أي تكرار مستقبلي
@@ -1283,7 +1355,7 @@ async function shareToGroups(post) {
                 const singleProgressMsg = `✅ <b>[${successCount}/${TARGET_SUCCESS_COUNT}] تم النشر بنجاح!</b>\n` +
                     `━━━━━━━━━━━━━━━━━━━━\n` +
                     `👥 <b>المجموعة:</b> ${finalGroupName}\n` +
-                    (postPermalink ? `🔗 <b>المنشور في الجروب:</b> ${postPermalink}${/pending_posts/.test(postPermalink) ? ' (مستني موافقة أدمن الجروب)' : ''}\n` : `🔗 <b>الجروب:</b> ${realGroupUrl}\n`) +
+                    (postPermalink ? `🔗 <b>المنشور في الجروب:</b> ${postPermalink}${/pending_posts/.test(postPermalink) ? ' (مستني موافقة أدمن الجروب)' : ''}\n` : `ℹ️ لينك البوست جوه الجروب لسه ماظهرش، تقدر تتابع عدد الشير من المنشور الأصلي.\n`) +
                     `📄 <b>المنشور الأصلي:</b> ${targetPostUrl}\n` +
                     `🏢 <b>الناشر:</b> ${activePage.name}\n` +
                     `🎯 <b>حالة التقدم:</b> (${successCount} من ${TARGET_SUCCESS_COUNT} مجموعات ناجحة)\n` +
@@ -1372,20 +1444,39 @@ async function shareToGroups(post) {
         fs.writeFileSync(HISTORY_PATH, JSON.stringify(history.slice(0, 100), null, 2), 'utf8');
     } catch (e) {}
 
-    const groupsList = sharedGroupNames.map((g, idx) => `${idx + 1}️⃣ ${g.name}\n${g.postUrl || g.groupUrl}`).join('\n') + `\n\n📄 <b>المنشور الأصلي:</b> ${targetPostUrl}`;
+    // محاولة أخيرة لجيب لينكات البوستات اللي في الجروبات قبل التقرير النهائي (فيسبوك ساعات بيتأخر)
+    const missing = sharedGroupNames.filter(g => !g.postUrl);
+    if (missing.length > 0 && post.pageToken && post.graphPostId) {
+        try {
+            const res = await fetch('https://graph.facebook.com/v21.0/' + post.graphPostId + '/sharedposts?fields=id,permalink_url&limit=50', { headers: { Authorization: 'Bearer ' + post.pageToken } });
+            const fresh = ((await res.json()).data || []).filter(x => isGroupPostLink(x.permalink_url) && !reportedShareIds.has(x.id));
+            const groupKey = (u) => ((String(u || '').match(/\/groups\/([^/?]+)/) || [])[1] || '');
+            for (const g of missing) {
+                // نطابق بالجروب نفسه؛ ولو فاضل جروب واحد ولينك واحد يبقوا لبعض
+                let hit = fresh.find(x => groupKey(g.groupUrl) && groupKey(x.permalink_url) === groupKey(g.groupUrl));
+                if (!hit && missing.length === 1 && fresh.length === 1) hit = fresh[0];
+                if (hit) { g.postUrl = hit.permalink_url; reportedShareIds.add(hit.id); fresh.splice(fresh.indexOf(hit), 1); }
+            }
+        } catch (e) {}
+    }
+    const groupsList = sharedGroupNames.map((g, idx) => `${idx + 1}️⃣ ${g.name}${g.postUrl ? '\n' + g.postUrl : ''}`).join('\n') + `\n\n📄 <b>المنشور الأصلي:</b> ${targetPostUrl}`;
 
     const finalReportMsg = `🎉 <b>انتهيت من مهمة النشر بنجاح 100%!</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━\n` +
         `🎯 <b>الهدف المحقق:</b> تم النشر بنجاح في <b>${successCount} مجموعات</b> (خلال ${attemptCount} محاولة).\n` +
         `🏢 جميع المشاركات تمت باسم: <b>${activePage.name}</b>.\n` +
         `🔄 <b>الدورة الحالية:</b> #${rotationState.cycleNumber} (${rotationState.usedInCurrentCycle.length}/${rotationState.discoveredGroups?.length || '?'} مجموعة مغطاة بدون تكرار).\n` +
-        `💡 <b>الخطاف التسويقي:</b>\n<code>${headline}</code>\n\n` +
+        `💡 <b>${headlineLabel}:</b>\n${headlineHtml}\n\n` +
         `👥 <b>قائمة المجموعات التي تم النشر فيها:</b>\n${groupsList || 'تم النشر في المجموعات بنجاح'}\n\n` +
         `🛡️ تم تحديث سجل التدوير تلقائياً لضمان مجموعات مختلفة تماماً في المرة القادمة.\n` +
         `📊 <i>يمكنك التأكد مباشرة من زيادة عداد المشاركات على المنشور بصفحتك على فيسبوك.</i>`;
     await sendTelegramAlert(finalReportMsg);
 
     return { success: true, count: successCount, attempts: attemptCount, groups: sharedGroupNames, headline };
+}
+
+function isGroupPostLink(u) {
+    return /facebook\.com\/groups\/[^/]+\/(permalink|posts|pending_posts)\/\d+/.test(String(u || ''));
 }
 
 // يجيب رابط آخر مشاركة للبوست في جروب من Graph API (محتاج توكن الصفحة ورقم البوست)
@@ -1454,6 +1545,7 @@ async function scanPageGroups(pageCfg) {
 }
 
 module.exports = {
+    generateGroupCaption,
     shareToGroups,
     scanPageGroups,
     generateViralHookWithGroq,
