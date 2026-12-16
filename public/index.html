@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1797288284908">
+    <link rel="stylesheet" href="style.css?v=v_1797412547764">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -1177,6 +1177,37 @@
 
             <!-- شبكة التخطيط الرئيسية لقسم التيليجرام والجروبات -->
             <div class="tg-dashboard-grid">
+                <!-- كارت 0: صفحات بوت النشر المحلي في الجروبات -->
+                <div class="tg-card" id="groupSharePagesCard">
+                    <div class="tg-card-header">
+                        <div class="tg-card-title">
+                            <span class="card-icon">💻</span>
+                            <div>
+                                <h3>صفحات النشر التلقائي في الجروبات</h3>
+                                <p>البوت اللي على جهازك بيشارك كل بوست جديد في الجروبات باسم الصفحات اللي تفعّلها هنا.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="groupSharePagesList" style="display: flex; flex-direction: column; gap: 8px; margin: 12px 0;">
+                        <span style="font-size: 13px; color: var(--text-secondary);">جاري التحميل...</span>
+                    </div>
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 12px; font-size: 13px;">
+                        <label style="display: flex; align-items: center; gap: 8px;">
+                            <span>عدد الجروبات لكل بوست:</span>
+                            <input type="number" id="groupShareCountInput" min="1" max="30" value="8" class="settings-input" style="width: 80px;">
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                            <input type="checkbox" id="groupShareShowBrowser">
+                            <span>معاينة حية (المتصفح يظهر على الجهاز وهو بينشر)</span>
+                        </label>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <button type="button" class="btn-primary" id="btnSaveGroupSharePages" onclick="saveGroupSharePagesUI()">💾 حفظ صفحات النشر</button>
+                        <span id="groupSharePagesStatus" style="font-size: 13px;"></span>
+                    </div>
+                    <p style="font-size: 12px; color: var(--text-secondary); margin-top: 10px;">الصفحة لازم تكون منضمة للجروبات من فيسبوك. لإضافة صفحة جديدة: اربطها الأول من إعدادات حساب Meta في الموقع، وهتظهر هنا.</p>
+                </div>
+
                 <!-- كارت 1: ربط وإعداد بوت التيليجرام -->
                 <div class="tg-card">
                     <div class="tg-card-header">
@@ -2472,6 +2503,6 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="app.js?v=v_1797288284908"></script>
+    <script src="app.js?v=v_1797412547764"></script>
 </body>
 </html>

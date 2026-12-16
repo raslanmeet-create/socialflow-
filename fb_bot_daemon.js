@@ -374,9 +374,46 @@ async function triggerCloudScheduler() {
     } catch (e) {}
 }
 
+// 5.5 🌐 مزامنة صفحات النشر في الجروبات من موقع agent.raslans.net
+// الإعدادات بتتحفظ من الموقع في حساب owner_user_id، وبتتكتب هنا في client_config.json
+async function syncGroupShareSettingsFromSite() {
+    try {
+        const cfg = JSON.parse(fs.readFileSync(CLIENT_CONFIG_PATH, 'utf8'));
+        if (!cfg.owner_user_id || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+
+        const { createClient } = require('@supabase/supabase-js');
+        const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+        const { data: row } = await sb.from('user_profiles')
+            .select('selected_pages, auto_reply_config')
+            .eq('id', cfg.owner_user_id)
+            .maybeSingle();
+        const share = row?.auto_reply_config?.group_share;
+        if (!row || !share) return; // لسه محدش حفظ من الموقع: نسيب الإعدادات المحلية زي ما هي
+
+        const enabledIds = new Set((share.enabledPageIds || []).map(String));
+        const oldPages = Array.isArray(cfg.pages) ? cfg.pages : [];
+        const pages = (row.selected_pages || []).filter(p => p && p.id).map(p => {
+            const id = String(p.id);
+            const old = oldPages.find(o => String(o.id) === id);
+            return { id, name: p.name || old?.name || id, url: old?.url || `https://www.facebook.com/${id}`, enabled: enabledIds.has(id) };
+        });
+
+        const next = { ...cfg, pages, groups_per_post: share.groupsPerPost || 8, show_browser: share.showBrowser === true };
+        if (JSON.stringify(next) !== JSON.stringify(cfg)) {
+            fs.writeFileSync(CLIENT_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8');
+            clientCfg = next;
+            const on = pages.filter(p => p.enabled).map(p => p.name).join('، ') || 'ولا صفحة';
+            console.log(`🌐 [Site Sync] تم تحديث صفحات النشر من الموقع: ${on} | ${next.groups_per_post} جروب لكل بوست | معاينة حية: ${next.show_browser ? 'نعم' : 'لا'}`);
+        }
+    } catch (e) {
+        console.warn('[Site Sync] تعذر مزامنة صفحات النشر من الموقع:', e.message);
+    }
+}
+
 // 6. 🔍 فحص ومشاركة المنشورات المنشورة في الجروبات تلقائياً
 async function checkAndSharePendingPosts() {
     if (isProcessing) return;
+    await syncGroupShareSettingsFromSite();
     if (!isGroupSharingEnabled()) {
         return;
     }

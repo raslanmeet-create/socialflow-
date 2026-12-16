@@ -3836,6 +3836,70 @@ app.post('/api/groups/ai-discover', async (req, res) => {
 });
 
 // 5. جلب قائمة الجروبات المستهدفة والتدوير (معزولة لكل مستخدم 100%)
+// صفحات بوت النشر المحلي في الجروبات (بتتحفظ في auto_reply_config.group_share)
+app.get('/api/group-share/settings', async (req, res) => {
+    try {
+        const userId = req.query.userId;
+        if (!userId || !supabaseAdmin) {
+            return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول.' });
+        }
+        const { data: userRow } = await supabaseAdmin
+            .from('user_profiles')
+            .select('selected_pages, auto_reply_config')
+            .eq('id', userId)
+            .maybeSingle();
+        const share = userRow?.auto_reply_config?.group_share || {};
+        const enabledIds = new Set((share.enabledPageIds || []).map(String));
+        const pages = (userRow?.selected_pages || [])
+            .filter(p => p && p.id)
+            .map(p => ({ id: String(p.id), name: p.name || String(p.id), enabled: enabledIds.has(String(p.id)) }));
+        res.json({
+            success: true,
+            pages,
+            groupsPerPost: share.groupsPerPost || 8,
+            showBrowser: share.showBrowser === true
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: 'تعذر جلب إعدادات صفحات النشر.' });
+    }
+});
+
+app.post('/api/group-share/settings', async (req, res) => {
+    try {
+        const { userId, enabledPageIds, groupsPerPost, showBrowser } = req.body || {};
+        if (!userId || !supabaseAdmin) {
+            return res.status(400).json({ success: false, message: 'يجب تسجيل الدخول.' });
+        }
+        const { data: userRow } = await supabaseAdmin
+            .from('user_profiles')
+            .select('selected_pages, auto_reply_config')
+            .eq('id', userId)
+            .maybeSingle();
+        if (!userRow) return res.status(404).json({ success: false, message: 'الحساب غير موجود.' });
+
+        // مسموح بس بالصفحات المربوطة بالحساب نفسه
+        const ownIds = new Set((userRow.selected_pages || []).map(p => String(p?.id)));
+        const cleanIds = (Array.isArray(enabledPageIds) ? enabledPageIds : []).map(String).filter(id => ownIds.has(id));
+        const count = Math.min(30, Math.max(1, Math.floor(Number(groupsPerPost) || 8)));
+
+        const cfg = userRow.auto_reply_config || {};
+        cfg.group_share = {
+            enabledPageIds: cleanIds,
+            groupsPerPost: count,
+            showBrowser: showBrowser === true,
+            updatedAt: new Date().toISOString()
+        };
+        await supabaseAdmin
+            .from('user_profiles')
+            .update({ auto_reply_config: cfg, updated_at: new Date().toISOString() })
+            .eq('id', userId);
+
+        res.json({ success: true, enabledPageIds: cleanIds, groupsPerPost: count });
+    } catch (err) {
+        res.status(500).json({ success: false, message: 'تعذر حفظ إعدادات صفحات النشر.' });
+    }
+});
+
 app.get('/api/groups/target-list', async (req, res) => {
     try {
         const userId = req.query.userId;

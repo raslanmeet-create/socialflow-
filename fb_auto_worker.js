@@ -70,6 +70,10 @@ function historyPath() {
     return activePage.id === DEFAULT_PAGE.id ? HISTORY_PATH : path.join(__dirname, `share_history_${activePage.id}.json`);
 }
 
+function showBrowserLive() {
+    try { return JSON.parse(fs.readFileSync(CLIENT_CONFIG_PATH, 'utf8')).show_browser === true; } catch (e) { return false; }
+}
+
 // عدد الجروبات لكل منشور (من client_config.json، الافتراضي 8)
 function groupsPerPost() {
     try {
@@ -814,7 +818,9 @@ async function shareToGroups(post) {
     const browser = await puppeteer.launch({
         executablePath: CHROME_PATH,
         userDataDir: SESSION_DIR,
-        headless: 'new',
+        // معاينة حية: show_browser = true في client_config.json يخلي المتصفح يظهر وهو بينشر
+        headless: showBrowserLive() ? false : 'new',
+        defaultViewport: null,
         args: [
             '--no-sandbox',
             '--disable-setuid-sandbox',

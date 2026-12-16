@@ -1294,6 +1294,7 @@ function switchTab(tabName) {
         }
         loadTelegramConfigUI();
         loadTargetGroupsUI();
+        loadGroupSharePagesUI();
     } else if (tabName === 'booster') {
         if (tabBtnBooster) tabBtnBooster.classList.add('active');
         if (boosterSection) {
@@ -4568,6 +4569,85 @@ if (btnAdoptCandidates) {
         if (groupsTableBody) groupsTableBody.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
 }
+
+// 7.9 صفحات بوت النشر المحلي في الجروبات (يقرأها البوت اللي على جهاز المستخدم)
+async function loadGroupSharePagesUI() {
+    const listEl = document.getElementById('groupSharePagesList');
+    if (!listEl) return;
+    if (!currentAuthUser) {
+        listEl.innerHTML = '<span style="font-size: 13px; color: var(--text-secondary);">سجّل الدخول الأول.</span>';
+        return;
+    }
+    try {
+        const res = await fetch(`/api/group-share/settings?userId=${encodeURIComponent(currentAuthUser.id)}`);
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message || 'تعذر التحميل');
+
+        const pages = Array.isArray(data.pages) ? data.pages : [];
+        if (pages.length === 0) {
+            listEl.innerHTML = '<span style="font-size: 13px; color: var(--text-secondary);">مفيش صفحات مربوطة. اربط حساب Meta واختار صفحاتك الأول.</span>';
+        } else {
+            listEl.innerHTML = pages.map(p => `
+                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px;">
+                    <input type="checkbox" class="chk-group-share-page" value="${escapeHtml(String(p.id))}" ${p.enabled ? 'checked' : ''}>
+                    <span>${escapeHtml(p.name || String(p.id))}</span>
+                </label>`).join('');
+        }
+
+        const countInput = document.getElementById('groupShareCountInput');
+        if (countInput) countInput.value = data.groupsPerPost || 8;
+        const showBrowser = document.getElementById('groupShareShowBrowser');
+        if (showBrowser) showBrowser.checked = data.showBrowser === true;
+    } catch (err) {
+        listEl.innerHTML = `<span style="font-size: 13px; color: #ef4444;">⚠️ ${escapeHtml(err.message)}</span>`;
+    }
+}
+
+async function saveGroupSharePagesUI() {
+    const statusEl = document.getElementById('groupSharePagesStatus');
+    const btn = document.getElementById('btnSaveGroupSharePages');
+    if (!currentAuthUser) return;
+
+    const enabledPageIds = Array.from(document.querySelectorAll('.chk-group-share-page:checked')).map(c => c.value);
+    const countInput = document.getElementById('groupShareCountInput');
+    const showBrowser = document.getElementById('groupShareShowBrowser');
+
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/group-share/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                userId: currentAuthUser.id,
+                enabledPageIds,
+                groupsPerPost: Number(countInput ? countInput.value : 8),
+                showBrowser: showBrowser ? showBrowser.checked : false
+            })
+        });
+        const data = await res.json();
+        // نحدّث النسخة المحلية عشان حفظ إعدادات الرد التلقائي بعدين مايمسحش الاختيار ده
+        if (data.success) {
+            if (!userConfig.autoReplyConfig || typeof userConfig.autoReplyConfig !== 'object') userConfig.autoReplyConfig = {};
+            userConfig.autoReplyConfig.group_share = {
+                enabledPageIds: data.enabledPageIds || enabledPageIds,
+                groupsPerPost: data.groupsPerPost,
+                showBrowser: showBrowser ? showBrowser.checked : false
+            };
+        }
+        if (statusEl) {
+            statusEl.textContent = data.success ? '✓ تم الحفظ. البوت هيطبّق التغيير خلال دقيقة.' : ('❌ ' + (data.message || 'تعذر الحفظ'));
+            statusEl.style.color = data.success ? '#10b981' : '#ef4444';
+        }
+    } catch (err) {
+        if (statusEl) {
+            statusEl.textContent = '❌ تعذر الاتصال بالخادم';
+            statusEl.style.color = '#ef4444';
+        }
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.saveGroupSharePagesUI = saveGroupSharePagesUI;
 
 // 8. جلب حوض الجروبات المستهدفة النشطة
 async function loadTargetGroupsUI() {
