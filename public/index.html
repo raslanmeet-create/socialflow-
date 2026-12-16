@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1797414418027">
+    <link rel="stylesheet" href="style.css?v=v_1797414823009">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -151,8 +151,8 @@
             </button>
             <button type="button" class="nav-tab-btn" id="tabBtnTelegramGroups" data-tab="telegram-groups" onclick="switchTab('telegram-groups')">
                 <span class="tab-icon">📢</span>
-                <span class="tab-label">المشاركة السحابية في المجموعات (Page Group Sharer)</span>
-                <span class="tab-badge" id="telegramGroupsBadge">سحابي 100%</span>
+                <span class="tab-label">النشر في الجروبات</span>
+                <span class="tab-badge" id="telegramGroupsBadge">مجاني</span>
             </button>
             <button type="button" class="nav-tab-btn" id="tabBtnBooster" data-tab="booster" onclick="switchTab('booster')" style="display: none !important;">
                 <span class="tab-icon">🚀</span>
@@ -1159,11 +1159,10 @@
                     <div class="tg-icon-badge">📢</div>
                     <div>
                         <div class="title-with-pill">
-                            <h2>نظام إشعارات التيليجرام والنشر الذكي بالجروبات (Telegram Bot & Group Hunter)</h2>
-                            <span class="tg-badge-free">💎 مجاني 100% بدون تكلفة</span>
-                            <span class="tg-badge-rotation">🔄 تدوير 6 جروبات</span>
+                            <h2>النشر التلقائي في الجروبات</h2>
+                            <span class="tg-badge-free">💎 مجاني</span>
                         </div>
-                        <p class="tg-subtitle">أتمتة النشر السحابي حتى أثناء إغلاق الكمبيوتر بالكامل — إشعار فوري على هاتفك عبر التيليجرام يحتوي على زر مخصص لكل جروب لنشر البوست في ثوانٍ معدودة من التطبيق مباشرة!</p>
+                        <p class="tg-subtitle">كل بوست بيتنشر على صفحتك من الجدولة، البوت اللي على جهازك بيشاركه في جروبات من اختيارك باسم الصفحة، ويبعتلك على التيليجرام رابط كل مشاركة.</p>
                     </div>
                 </div>
 
@@ -1176,14 +1175,30 @@
             </div>
 
             <!-- شبكة التخطيط الرئيسية لقسم التيليجرام والجروبات -->
+            <!-- إزاي بيشتغل: 3 خطوات -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 18px 0;">
+                <div style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02);">
+                    <div style="font-weight: 700; margin-bottom: 4px;">① اختار الصفحة والجروبات</div>
+                    <div style="font-size: 13px; color: var(--text-secondary);">فعّل الصفحة واحفظ، هتظهرلك الجروبات اللي الصفحة منضمة ليها. علّم على اللي عايزه.</div>
+                </div>
+                <div style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02);">
+                    <div style="font-weight: 700; margin-bottom: 4px;">② اربط التيليجرام</div>
+                    <div style="font-size: 13px; color: var(--text-secondary);">هيوصلك إشعار بعد كل جروب فيه رابط المنشور في الجروب ورابط المنشور الأصلي.</div>
+                </div>
+                <div style="padding: 14px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.25); background: rgba(255,255,255,0.02);">
+                    <div style="font-weight: 700; margin-bottom: 4px;">③ سيب الجهاز شغال</div>
+                    <div style="font-size: 13px; color: var(--text-secondary);">البوت بيشتغل في الخلفية مع تشغيل الجهاز. البوستات اللي بتتنشر والجهاز مقفول مش بتتشارك.</div>
+                </div>
+            </div>
+
             <div class="tg-dashboard-grid">
-                <!-- كارت 0: صفحات بوت النشر المحلي في الجروبات -->
-                <div class="tg-card" id="groupSharePagesCard">
+                <!-- كارت 1: الصفحات والجروبات -->
+                <div class="tg-card tg-card-fullwidth" id="groupSharePagesCard">
                     <div class="tg-card-header">
                         <div class="tg-card-title">
                             <span class="card-icon">💻</span>
                             <div>
-                                <h3>صفحات النشر التلقائي في الجروبات</h3>
+                                <h3>1. الصفحات والجروبات</h3>
                                 <p>فعّل الصفحة واحفظ، والبوت اللي على جهازك هيجيب الجروبات اللي الصفحة منضمة ليها. علّم على الجروبات اللي عايز تنشر فيها: كل بوست بيتشارك في عدد منها عشوائي ومن غير تكرار لحد ما يلف عليهم كلهم.</p>
                             </div>
                         </div>
@@ -1202,20 +1217,20 @@
                         </label>
                     </div>
                     <div style="display: flex; align-items: center; gap: 12px;">
-                        <button type="button" class="btn-primary" id="btnSaveGroupSharePages" onclick="saveGroupSharePagesUI()">💾 حفظ صفحات النشر</button>
+                        <button type="button" class="btn-primary" id="btnSaveGroupSharePages" onclick="saveGroupSharePagesUI()">💾 حفظ</button>
                         <span id="groupSharePagesStatus" style="font-size: 13px;"></span>
                     </div>
                     <p style="font-size: 12px; color: var(--text-secondary); margin-top: 10px;">الصفحة لازم تكون منضمة للجروبات من فيسبوك. لإضافة صفحة جديدة: اربطها الأول من إعدادات حساب Meta في الموقع، وهتظهر هنا.</p>
                 </div>
 
-                <!-- كارت 1: ربط وإعداد بوت التيليجرام -->
-                <div class="tg-card">
+                <!-- كارت 2: ربط بوت التيليجرام -->
+                <div class="tg-card tg-card-fullwidth">
                     <div class="tg-card-header">
                         <div class="tg-card-title">
                             <span class="card-icon">🤖</span>
                             <div>
-                                <h3>1. ربط بوت التيليجرام (Telegram Bot Setup)</h3>
-                                <p>يستقبل إشعار النشر السحابي وأزرار مشاركة الجروبات على هاتفك</p>
+                                <h3>2. إشعارات التيليجرام</h3>
+                                <p>تيليجرام الحساب: كل الصفحات بتبعت عليه، إلا لو حطيت لصفحة تيليجرام خاص بيها في الكارت اللي فوق.</p>
                             </div>
                         </div>
                         <div class="autoreply-toggle-group">
@@ -1259,7 +1274,7 @@
                             <button type="button" class="btn-tg-save" id="btnSaveTelegramConfig">
                                 <span>💾 حفظ إعدادات التيليجرام</span>
                             </button>
-                            <button type="button" class="btn-tg-simulate" id="btnSimulatePostNotification">
+                            <button type="button" class="btn-tg-simulate" id="btnSimulatePostNotification" style="display: none;">
                                 <span>🧪 تجربة وصول إشعار النشر وتدوير الـ 5 جروبات الآن</span>
                             </button>
                         </div>
@@ -1280,8 +1295,8 @@
                     </div>
                 </div>
 
-                <!-- كارت 2: صياد الجروبات والـ Hooks بالذكاء الاصطناعي (AI Group Hunter) -->
-                <div class="tg-card">
+                <!-- (مخفي) صياد الجروبات القديم: النشر بقى من الجروبات اللي الصفحة منضمة ليها -->
+                <div class="tg-card" style="display: none;">
                     <div class="tg-card-header">
                         <div class="tg-card-title">
                             <span class="card-icon">🎯</span>
@@ -1346,8 +1361,8 @@
                     </div>
                 </div>
 
-                <!-- كارت 3: حوض الجروبات المستهدفة النشطة (99 مجموعة - تدوير 5 جروبات يومياً بدون تكرار) -->
-                <div class="tg-card tg-card-fullwidth">
+                <!-- (مخفي) حوض الجروبات القديم والإضافة السريعة والمشاركة السحابية -->
+                <div class="tg-card tg-card-fullwidth" style="display: none;">
                     <div class="tg-card-header">
                         <div class="tg-card-title">
                             <span class="card-icon">🛡️</span>
@@ -2503,6 +2518,6 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="app.js?v=v_1797414418027"></script>
+    <script src="app.js?v=v_1797414823009"></script>
 </body>
 </html>
