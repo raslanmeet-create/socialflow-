@@ -4610,7 +4610,7 @@ function renderGroupSharePages() {
             if (p.enabled) {
                 badge = groupShareScanPending(p)
                     ? '<span style="font-size: 11px; color: #f59e0b;">⏳ بيقرا الجروبات</span>'
-                    : `<span style="font-size: 11px; color: var(--text-secondary);">${(p.selectedGroups || []).length || 'كل'} جروب</span>`;
+                    : `<span id="gsBadge_${pid}" style="font-size: 11px; color: var(--text-secondary);">${gsBadgeText(p)}</span>`;
             }
             return `<label class="gs-page-row" ${String(gsActiveTab) === String(p.id) && p.enabled ? 'style="background: rgba(37,99,235,0.1);"' : ''}>
                 <input type="checkbox" class="chk-group-share-page" value="${pid}" ${p.enabled ? 'checked' : ''} onchange="gsTogglePage('${pid}', this.checked)">
@@ -4643,7 +4643,7 @@ function gsRenderTabs() {
     let status;
     if (pending) status = '⏳ البوت اللي على جهازك بيقرا الجروبات اللي الصفحة منضمة ليها... (أقل من دقيقة لو الجهاز شغال)';
     else if (p.scanError === 'NOT_LOGGED_IN') status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. شغّل login_bot.bat من فولدر المشروع وسجّل دخول، وبعدين دوس تحديث.';
-    else if (p.scanError === 'NO_GROUPS_JOINED') status = 'ℹ️ الصفحة دي مش منضمة لأي جروب. انضم بالصفحة لجروبات من فيسبوك، وبعدين دوس تحديث.';
+    else if (p.scanError === 'NO_GROUPS_JOINED') status = 'ℹ️ فيسبوك لسه مش معتبر الصفحة دي منضمة لأي جروب. لو لسه منضم، استنى كام دقيقة لحد ما خيار «مشاركة في مجموعة» يظهر، ودوس تحديث.';
     else if (p.scanError === 'NO_POST_TO_SHARE') status = 'ℹ️ مالقيتش بوست على الصفحة أفتح منه المشاركة. انشر بوست واحد على الأقل، وبعدين دوس تحديث.';
     else if (p.scanError) status = '⚠️ تعذر قراءة الجروبات آخر مرة. دوس تحديث تاني.';
     else status = `✓ ${avail.length} جروب الصفحة منضمة ليهم · آخر تحديث ${new Date(p.scannedAt).toLocaleString('ar-EG')}`;
@@ -4696,8 +4696,22 @@ function gsGroupChanged() {
     p.selectedGroups = Array.from(document.querySelectorAll('#gsGroupsList .chk-gs-group')).filter(c => c.checked).map(c => c.value);
     p._dirtyGroups = true;
     gsRefreshCounters();
+    const badge = document.getElementById(`gsBadge_${p.id}`);
+    if (badge) badge.textContent = gsBadgeText(p);
+    // حفظ تلقائي بعد ما تخلص تعليم (من غير ما نعيد رسم القايمة)
+    clearTimeout(gsAutoSaveTimer);
+    const statusEl = document.getElementById('groupSharePagesStatus');
+    if (statusEl) { statusEl.textContent = '…بيتحفظ'; statusEl.style.color = ''; }
+    gsAutoSaveTimer = setTimeout(() => saveGroupSharePagesUI(false, true), 1200);
 }
 window.gsGroupChanged = gsGroupChanged;
+
+let gsAutoSaveTimer = null;
+function gsBadgeText(p) {
+    const n = (p.selectedGroups || []).length;
+    const total = (p.availableGroups || []).length;
+    return n ? `${n} من ${total} مختار` : (total ? `كل الـ ${total}` : '');
+}
 
 function gsTgChanged() {
     const p = gsFindPage(gsActiveTab);
@@ -4852,7 +4866,7 @@ async function loadGroupSharePagesUI() {
     }
 }
 
-async function saveGroupSharePagesUI(quiet) {
+async function saveGroupSharePagesUI(quiet, noReload) {
     const statusEl = document.getElementById('groupSharePagesStatus');
     const btn = document.getElementById('btnSaveGroupSharePages');
     if (!currentAuthUser) return;
@@ -4889,7 +4903,7 @@ async function saveGroupSharePagesUI(quiet) {
             statusEl.textContent = data.success ? '✓ تم الحفظ. البوت هيطبّق التغيير خلال دقيقة.' : ('❌ ' + (data.message || 'تعذر الحفظ'));
             statusEl.style.color = data.success ? '#10b981' : '#ef4444';
         }
-        if (data.success) await loadGroupSharePagesUI();
+        if (data.success && !noReload) await loadGroupSharePagesUI();
     } catch (err) {
         if (statusEl) {
             statusEl.textContent = '❌ تعذر الاتصال بالخادم';
