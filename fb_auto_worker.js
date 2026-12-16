@@ -477,7 +477,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
                 matchedArt = articles.find(art => Array.from(art.querySelectorAll('div[role="button"]')).some(b => {
                     const a = (b.getAttribute('aria-label') || '').toLowerCase();
                     const t = (b.innerText || '').trim();
-                    if (a.includes('who shared') || a.includes('عرض المشاركات') || a.includes('أشخاص')) return false;
+                    if (a.includes('who shared') || a.includes('عرض المشاركات') || a.includes('أشخاص') || /الجمهور|audience|تتم المشاركة حاليًا/.test(a)) return false;
                     return t === 'مشاركة' || t === 'Share' || a.includes('شارك') || a.includes('مشاركة') || a.includes('share');
                 }));
             }
@@ -485,7 +485,9 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
             if (!matchedArt) return false;
 
             const btns = Array.from(matchedArt.querySelectorAll('div[role="button"]'));
-            const shareBtn = btns.find(b => {
+            const isAudience = (b) => /الجمهور|audience|تتم المشاركة حاليًا|privacy/i.test(b.getAttribute('aria-label') || '');
+            // زرار المشاركة الحقيقي أولاً ("مشاركة منشور ..." / "أرسل هذا ...")، ومن غير زرار الجمهور
+            const shareBtn = btns.find(b => /^(مشاركة منشور|أرسل هذا|Send this|Share post|Share$)/i.test((b.getAttribute('aria-label') || '').trim())) || btns.filter(b => !isAudience(b)).find(b => {
                 const aria = (b.getAttribute('aria-label') || '').trim();
                 const ariaLower = aria.toLowerCase();
                 const txt = (b.innerText || '').trim();
@@ -563,13 +565,18 @@ async function openGroupPickerFromShareMenu(page) {
     const groupCoords = await page.evaluate(() => {
         const btn = document.querySelector('[data-sf-group-btn="1"]');
         if (!btn) return null;
-        btn.removeAttribute('data-sf-group-btn');
         const r = btn.getBoundingClientRect();
-        return (r.width > 0 && r.height > 0) ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        const vw = window.innerWidth, vh = window.innerHeight;
+        const visible = r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= vw && r.top >= 0 && r.bottom <= vh;
+        if (visible) { btn.removeAttribute('data-sf-group-btn'); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+        // الخيار في آخر شريط خيارات المشاركة وبرة الشاشة: ندوس عليه مباشرة
+        btn.removeAttribute('data-sf-group-btn');
+        btn.click();
+        return { direct: true };
     });
     if (!groupCoords) return false;
 
-    await page.mouse.click(groupCoords.x, groupCoords.y);
+    if (!groupCoords.direct) await page.mouse.click(groupCoords.x, groupCoords.y);
     await new Promise(r => setTimeout(r, 2500));
 
     // انتظار فتح نافذة اختيار المجموعة وتحميل عناصر المجموعات فعلياً
