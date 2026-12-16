@@ -913,14 +913,10 @@ async function shareToGroups(post) {
 
     // 2. 📢 إشعار تيليجرام: "سأبدأ النشر الآن" مع تأكيد هدف المشاركات المتفاوت
     if (!isDryRun) {
-        const startMsg = `🚀 <b>سأبدأ الآن النشر في مجموعات فيسبوك...</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━\n` +
-            `🏢 <b>الناشر:</b> ${activePage.name}\n` +
-            `🎯 <b>الهدف المجدول لهذه الدفعة:</b> ${TARGET_SUCCESS_COUNT} مشاركة ناجحة ومؤكدة ✅\n` +
-            `🔄 <b>آلية التنويع الذكية:</b> دورة شاملة على كل المجموعات بدون تكرار (الدورة الحالية #${rotationState.cycleNumber}) 🛡️\n` +
-            `⏱️ <b>فاصل الأمان الذكي:</b> عشوائي بين 30 إلى 60 ثانية لحماية الحساب تماماً\n` +
-            `💡 <b>${headlineLabel}:</b>\n${headlineHtml}\n\n` +
-            `⏳ <i>سأرسل لك إشعاراً فورياً بعد كل نشر ناجح...</i>`;
+        const startMsg = `🚀 <b>بدأت المشاركة في الجروبات</b>\n\n` +
+            `🏢 <b>${activePage.name}</b>\n` +
+            `🎯 ${TARGET_SUCCESS_COUNT} جروب · بين كل جروب والتاني من 30 لـ 60 ثانية\n\n` +
+            `✍️ <b>الكلام اللي هيتكتب:</b>\n${headlineHtml}`;
         await sendTelegramAlert(startMsg);
     }
 
@@ -1352,18 +1348,10 @@ async function shareToGroups(post) {
                 rotationState.lastSharedAtByGroup[finalNormalized] = nowIso;
                 saveRotationState(rotationState);
 
-                const singleProgressMsg = `✅ <b>[${successCount}/${TARGET_SUCCESS_COUNT}] تم النشر بنجاح!</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━\n` +
-                    `👥 <b>المجموعة:</b> ${finalGroupName}\n` +
-                    (postPermalink ? `🔗 <b>المنشور في الجروب:</b> ${postPermalink}${/pending_posts/.test(postPermalink) ? ' (مستني موافقة أدمن الجروب)' : ''}\n` : `ℹ️ لينك البوست جوه الجروب لسه ماظهرش، تقدر تتابع عدد الشير من المنشور الأصلي.\n`) +
-                    `📄 <b>المنشور الأصلي:</b> ${targetPostUrl}\n` +
-                    `🏢 <b>الناشر:</b> ${activePage.name}\n` +
-                    `🎯 <b>حالة التقدم:</b> (${successCount} من ${TARGET_SUCCESS_COUNT} مجموعات ناجحة)\n` +
-                    `⏰ <b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG')}\n` +
-                    `🛡️ تم إرسال المشاركة الرسمية بنجاح إلى فيسبوك.\n\n` +
-                    (successCount < TARGET_SUCCESS_COUNT
-                        ? `⏳ <i>جاري الانتظار كفاصل أمان ذكي (30-60 ثانية) قبل المجموعة التالية...</i>`
-                        : `🎉 <i>تم اكتمال هدف الـ ${TARGET_SUCCESS_COUNT} منشورات بنجاح تام!</i>`);
+                const singleProgressMsg = `✅ <b>${successCount}/${TARGET_SUCCESS_COUNT}</b> · ${finalGroupName}\n` +
+                    (postPermalink
+                        ? `🔗 ${postPermalink}${/pending_posts/.test(postPermalink) ? '\n⏳ مستني موافقة أدمن الجروب' : ''}`
+                        : `📄 لينك البوست في الجروب لسه ماظهرش · المنشور الأصلي: ${targetPostUrl}`);
                 await sendTelegramAlert(singleProgressMsg);
 
                 await new Promise(r => setTimeout(r, 3000));
@@ -1459,17 +1447,11 @@ async function shareToGroups(post) {
             }
         } catch (e) {}
     }
-    const groupsList = sharedGroupNames.map((g, idx) => `${idx + 1}️⃣ ${g.name}${g.postUrl ? '\n' + g.postUrl : ''}`).join('\n') + `\n\n📄 <b>المنشور الأصلي:</b> ${targetPostUrl}`;
+    const groupsList = sharedGroupNames.map((g, idx) => `${idx + 1}. ${g.name}${g.postUrl ? '\n🔗 ' + g.postUrl : ''}`).join('\n\n') + `\n\n📄 <b>المنشور الأصلي:</b>\n${targetPostUrl}`;
 
-    const finalReportMsg = `🎉 <b>انتهيت من مهمة النشر بنجاح 100%!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━\n` +
-        `🎯 <b>الهدف المحقق:</b> تم النشر بنجاح في <b>${successCount} مجموعات</b> (خلال ${attemptCount} محاولة).\n` +
-        `🏢 جميع المشاركات تمت باسم: <b>${activePage.name}</b>.\n` +
-        `🔄 <b>الدورة الحالية:</b> #${rotationState.cycleNumber} (${rotationState.usedInCurrentCycle.length}/${rotationState.discoveredGroups?.length || '?'} مجموعة مغطاة بدون تكرار).\n` +
-        `💡 <b>${headlineLabel}:</b>\n${headlineHtml}\n\n` +
-        `👥 <b>قائمة المجموعات التي تم النشر فيها:</b>\n${groupsList || 'تم النشر في المجموعات بنجاح'}\n\n` +
-        `🛡️ تم تحديث سجل التدوير تلقائياً لضمان مجموعات مختلفة تماماً في المرة القادمة.\n` +
-        `📊 <i>يمكنك التأكد مباشرة من زيادة عداد المشاركات على المنشور بصفحتك على فيسبوك.</i>`;
+    const finalReportMsg = `🎉 <b>خلصت المشاركة: ${successCount} من ${TARGET_SUCCESS_COUNT} جروب</b>\n\n` +
+        `🏢 <b>${activePage.name}</b>\n\n` +
+        `${groupsList}`;
     await sendTelegramAlert(finalReportMsg);
 
     return { success: true, count: successCount, attempts: attemptCount, groups: sharedGroupNames, headline };

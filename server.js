@@ -4180,6 +4180,7 @@ async function sendTelegramGroupNotification(post, publishResults, userId) {
     try {
         let telegramConfig = null;
         let targetGroups = [];
+        let pagesList = [];
         let uConfig = {};
         let targetUserId = userId;
         let isSuperAdmin = false;
@@ -4188,14 +4189,17 @@ async function sendTelegramGroupNotification(post, publishResults, userId) {
             try {
                 const { data: userRow } = await supabaseAdmin
                     .from('user_profiles')
-                    .select('email, status, auto_reply_config')
+                    .select('email, status, auto_reply_config, selected_pages')
                     .eq('id', targetUserId)
                     .maybeSingle();
 
                 if (userRow) {
                     isSuperAdmin = userRow.email === 'raslan.meet@gmail.com';
                     uConfig = userRow.auto_reply_config || {};
-                    telegramConfig = uConfig.telegram;
+                    pagesList = Array.isArray(userRow.selected_pages) ? userRow.selected_pages : [];
+                    // تيليجرام الصفحة نفسها الأول (نفس اللي بتوصله إشعارات الجروبات)
+                    const pageTg = uConfig.group_share?.pageTelegram?.[String(post.pageId || '')];
+                    telegramConfig = (pageTg && pageTg.chatId && pageTg.botToken) ? pageTg : uConfig.telegram;
                     targetGroups = Array.isArray(uConfig.target_groups) ? uConfig.target_groups : [];
 
                     // إذا لم يكن المدير الأساسي، التأكد من أن اشتراكه نشط
@@ -4269,141 +4273,23 @@ async function sendTelegramGroupNotification(post, publishResults, userId) {
         // رابط المشاركة السريعة الرسمي لفيسبوك
         const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(fbPostUrl)}`;
 
-        // خوارزمية تدوير 5 جروبات يومياً بدون أي تكرار لأيام متتالية
-        const BATCH_SIZE = 5;
-        let startIndex = typeof uConfig.last_rotation_index === 'number' ? uConfig.last_rotation_index : 0;
-        if (startIndex >= targetGroups.length) startIndex = 0;
+        // رسالة قصيرة ومنسقة: البوست اتنشر + هل هيتشارك في الجروبات تلقائي
+        const share = uConfig.group_share || {};
+        const pid = String(post.pageId || '');
+        const pageName = (pagesList.find(p => String(p && p.id) === pid) || {}).name || 'الصفحة';
+        const groupsOn = (share.enabledPageIds || []).map(String).includes(pid);
+        const esc = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const firstLine = String(post.content || '').split('\n').map(l => l.trim()).filter(Boolean)[0] || 'بوست صورة / فيديو';
 
-        const currentBatch = [];
-        const total = targetGroups.length;
-        const countToPick = Math.min(BATCH_SIZE, total);
+        let msgText = `✅ <b>اتنشر بوست جديد</b>\n\n`;
+        msgText += `🏢 <b>${esc(pageName)}</b>\n`;
+        msgText += `📝 ${esc(firstLine.length > 90 ? firstLine.slice(0, 90) + '…' : firstLine)}\n`;
+        if (publishResults?.instagram?.success) msgText += `📸 واتنشر على انستجرام كمان\n`;
+        msgText += groupsOn
+            ? `\n👥 هيتشارك تلقائي في ${share.groupsPerPost || 8} جروب، وهيوصلك لينك كل مشاركة هنا.`
+            : `\nℹ️ النشر في الجروبات مش مفعّل للصفحة دي.`;
 
-        for (let i = 0; i < countToPick; i++) {
-            const pickIndex = (startIndex + i) % total;
-            currentBatch.push(targetGroups[pickIndex]);
-        }
-
-        // تحديث المؤشر للمنشور القادم لضمان عدم التكرار نهائياً
-        const nextIndex = total > 0 ? (startIndex + countToPick) % total : 0;
-        uConfig.last_rotation_index = nextIndex;
-
-        // حفظ المؤشر في السحابة ومحلياً
-        if (targetUserId && supabaseAdmin) {
-            try {
-                await supabaseAdmin
-                    .from('user_profiles')
-                    .update({ auto_reply_config: uConfig, updated_at: new Date().toISOString() })
-                    .eq('id', targetUserId);
-            } catch (e) {}
-        }
-        try {
-            const localCfg = await getAutoReplyConfig(post.pageId);
-            localCfg.last_rotation_index = nextIndex;
-            await saveAutoReplyConfig(localCfg);
-        } catch (e) {}
-
-        // بنك العناوين اليومية الذكية (30 صيغة تفاعلية لشهر كامل بدون تكرار)
-        const dailyViralHooks = [
-            'هل تواجه صعوبة في تنظيم مبيعات وعمليات شركتك؟ شاركنا التحديات وسنقترح لك حلولاً عملية لتحسين الأداء 🚀',
-            'نصيحة اليوم لأصحاب المشاريع: دمج إدارة العملاء مع أدوات التسويق على فيسبوك يزيد مبيعاتك بنسبة تصل إلى 30%! 🔥',
-            'قصة نجاح: كيف استطاعت شركة زيادة إنتاجيتها ومبيعاتها باستخدام نظام أتمتة بسيط؟ تفاصيل التجربة 👇',
-            'تنبيه هام لأصحاب الحملات الإعلانية: كيف تحمي حسابك الإعلاني على Meta من الإغلاق وتوثقه رسمياً؟ 🛡️',
-            'سؤال لأصحاب الشركات والتجار: ما هي أكبر عقبة تواجهك حالياً في وصول إعلاناتك للعملاء المهتمين فعلاً؟ 💡',
-            'سر مضاعفة عائد إعلانات فيسبوك (ROAS): 3 معايير لتحديد الجمهور المستهدف بدقة دون حرق ميزانيتك 🎯',
-            'خطوة واحدة تفرق بين صفحة أعمال ناجحة وصفحة مهملة: جدول نشر منضبط وتصميمات بهوية بصرية واضحة ✨',
-            'أصحاب المتاجر والمشاريع: هل تعتمد على الرسائل فقط للمبيعات أم لديك موقع يبيع 24 ساعة؟ شاركنا رأيك 🛒',
-            'تجربة عملية: لماذا تفشل 80% من الحملات الإعلانية الممولة؟ وكيف تحول إعلانك لماكينة مبيعات؟ 📊',
-            'استشارة سريعة: إذا كنت تبدأ نشاطاً تجارياً جديداً اليوم، ما أول منصة يجب أن تركز عليها ولماذا؟ 🤔',
-            'نصيحة اليوم في التسويق بالمحتوى: المنشورات التي تحل مشكلة حقيقية للعميل تحقق 5 أضعاف تفاعل الإعلانات المباشرة 📝',
-            'توثيق الحساب الإعلاني (Meta Business Verification): الشروط، المستندات، وكيف تتجنب رفض فيسبوك لطلبك ✅',
-            'لكل رائد أعمال ومدير تسويق: كيف تختار المؤثرين أو صناع المحتوى المناسبين لنشاطك التجاري؟ 🌟',
-            'فكرة تسويقية للأسبوع: كيف تحول العميل الذي يسأل عن السعر فقط إلى عميل دائم يشتري منك باستمرار؟ 💬',
-            'تحديثات خوارزميات فيسبوك وانستجرام 2026: كيف تضمن ظهور منشوراتك في الصفحة الأولى بدون إعلانات؟ 📈',
-            'هل جربت الرد الآلي الذكي على رسائل صفحتك؟ إليك كيف يضاعف سرعة تحويل الاستفسارات إلى مبيعات مؤكدة ⚡',
-            'أخطاء شائعة في تصميم صفحات الهبوط والمواقع الإلكترونية تتسبب في هروب 60% من الزوار فوراً 🚫',
-            'سؤال للنقاش: في رأيك، ما الأكثر تأثيراً في قرار شراء العميل: قوة التصميم أم نص الإعلان المقنع (Copywriting)؟ 🎨',
-            'خطة شهرية بسيطة لإدارة محتوى منصات التواصل الاجتماعي لأي نشاط تجاري بميزانية مرنة 📅',
-            'كيف تصنع هوية بصرية وتصميمات تعبر عن احترافية شركتك وتبني الثقة من النظرة الأولى؟ 👁️',
-            'درس تسويقي مهم: الجمهور المستهدف الصغير والمتفاعل أفضل 10 مرات من جمهور ضخم لا يشتري! 🎯',
-            'طريقة إعداد إعلانات إعادة الاستهداف (Retargeting) للعملاء الذين زاروا صفحتك ولم يشتروا 🔄',
-            'تحليل الأداء: ما هي أهم 3 أرقام وإحصائيات يجب أن تتابعها أسبوعياً في لوحة تحكم إعلاناتك؟ 📉',
-            'كيف تدير صفحات شركتك باحترافية وتتفرغ لتطوير منتجاتك وخدماتك بدون تشتت؟ ⏱️',
-            'نصيحة لأصحاب الأنشطة الخدمية: كيف تسوّق لخدمتك بالنتائج وقصص العملاء وليس بالكلام النظري؟ 💼',
-            'سؤال اليوم: ما الذي يجعل عميلك يختارك أنت تحديداً دون منافسيك؟ شاركنا ميزتك التنافسية 👇',
-            'أهمية بناء قائمة عملاء وبيانات خاصة بنشاطك (CRM) بدلاً من الاعتماد الكلي على خوارزميات السوشيال ميديا 📁',
-            'استراتيجية التسويق بالفيديو (Reels & Short Videos): كيف تجعل فيديوهاتك تنتشر وتجلب عملاء جدد مجاناً 🎥',
-            'كيف تحسب العائد على الاستثمار الإعلاني (ROI) لتعرف بدقة هل حملتك رابحة أم خاسرة؟ 💰',
-            'تحدي الأسبوع: طبق هذه النصيحة التسويقية في صفحتك اليوم وراقب التفاعل خلال 48 ساعة! 🚀'
-        ];
-
-        // استخراج عنوان تفاعلي ذكي مرتبط مباشرة بكابشن المنشور الحالي
-        let chosenHook = '';
-        if (post.groupHook && post.groupHook.trim()) {
-            chosenHook = post.groupHook.trim();
-        } else if (post.content && post.content.trim().length > 15) {
-            // استخراج أول جملة أو أول سؤال جذاب من صلب كابشن المنشور
-            const rawLines = post.content.split('\n').map(l => l.trim()).filter(Boolean);
-            const firstLine = rawLines[0] || '';
-            const secondLine = rawLines[1] || '';
-            
-            let combined = firstLine;
-            if (firstLine.length < 50 && secondLine && !secondLine.startsWith('http') && !secondLine.startsWith('#')) {
-                combined = `${firstLine} ${secondLine}`;
-            }
-            // تنظيف الهاشتاجات والروابط من جملة الخطاف
-            combined = combined.replace(/#\S+/g, '').replace(/https?:\/\/\S+/g, '').replace(/[\\*\\_]/g, '').trim();
-            if (combined.length > 130) combined = combined.substring(0, 127) + '...';
-
-            if (combined.length >= 15) {
-                // إلحاق رقم التواصل الحقيقي والدعوة لاتخاذ إجراء تلقائياً
-                chosenHook = `${combined} 📍 تواصل معنا: 01020942335 🚀`;
-            }
-        }
-
-        // إذا لم يكن هناك كابشن كافٍ، نلجأ تلقائياً لبنك العناوين اليومية بالتناوب
-        if (!chosenHook) {
-            const hookDayIndex = Math.floor(startIndex / 5);
-            chosenHook = (Array.isArray(uConfig.hooks) && uConfig.hooks.length > 0)
-                ? uConfig.hooks[hookDayIndex % uConfig.hooks.length]
-                : dailyViralHooks[hookDayIndex % dailyViralHooks.length];
-        }
-
-        const postSnippet = post.content ? (post.content.length > 80 ? post.content.substring(0, 80) + '...' : post.content) : 'منشور وسائط';
-
-        let msgText = `🚀 <b>تم نشر المنشور الجديد بنجاح بالسحابة!</b>\n`;
-        msgText += `━━━━━━━━━━━━━━━━━━━━\n`;
-        msgText += `📊 <b>حالة النشر:</b>\n`;
-        if (publishResults?.facebook?.success) msgText += `📘 فيسبوك: تم النشر بنجاح ✅\n`;
-        if (publishResults?.instagram?.success) msgText += `📸 انستجرام: تم النشر بنجاح ✅\n`;
-        msgText += `💡 <b>عنوان وجملة المشاركة (المس لنسخها نظيفة فوراً):</b>\n`;
-        msgText += `<code>${chosenHook}</code>\n`;
-        msgText += `━━━━━━━━━━━━━━━━━━━━\n`;
-
-        if (currentBatch.length > 0) {
-            msgText += `🎯 <b>جروبات اليوم الـ 5 (المجموعة المجدولة من أصل ${total} جروب):</b>\n`;
-            currentBatch.forEach((g, idx) => {
-                msgText += `${idx + 1}️⃣ ${g.name || 'مجموعة مستهدفة'}\n`;
-            });
-        }
-
-        msgText += `\n👇 <b>طريقة المشاركة الاحترافية النظيفة (بدون روابط):</b>\n`;
-        msgText += `اضغط على الزر بالأسفل لفتح المنشور، ثم اضغط <b>مشاركة ⬅️ مشاركة في مجموعة</b>، والمس العنوان أعلاه والصقه!`;
-
-        // بناء الأزرار التفاعلية (Inline Keyboard)
-        const inlineKeyboard = [];
-
-        // زر مستقل لكل جروب من الـ 5 يفتح الجروب مباشرة
-        currentBatch.forEach((g, idx) => {
-            const targetUrl = (g.url && g.url.trim()) ? g.url.trim() : fbPostUrl;
-            inlineKeyboard.push([
-                { text: `👥 ${(idx + 1)}. ${(g.name || 'جروب ' + (idx + 1)).substring(0, 32)}`, url: targetUrl }
-            ]);
-        });
-
-        // زر فتح المنشور على الصفحة
-        inlineKeyboard.push([
-            { text: isSuperAdmin ? `🔗 فتح المنشور الأصلي على صفحة رسلان للتسويق` : `🔗 فتح المنشور على فيسبوك`, url: fbPostUrl }
-        ]);
+        const inlineKeyboard = [[{ text: '🔗 فتح البوست', url: fbPostUrl }]];
 
         console.log(`[Telegram Bot] جاري إرسال إشعار النشر للدردشة: ${chatId}`);
 
