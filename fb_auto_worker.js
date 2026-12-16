@@ -1359,7 +1359,7 @@ async function fetchLatestGroupShareLink(post, reported) {
             });
             const data = await res.json();
             const fresh = (data.data || [])
-                .filter(x => x.permalink_url && !reported.has(x.id))
+                .filter(x => x.permalink_url && /\/groups\//.test(x.permalink_url) && !reported.has(x.id))
                 .sort((a, b) => new Date(b.created_time) - new Date(a.created_time))[0];
             if (fresh) { reported.add(fresh.id); return fresh.permalink_url; }
         } catch (e) {}
