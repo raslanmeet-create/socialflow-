@@ -1,6 +1,6 @@
 {
   "_": "mode: draft مقفول، test يرد على testers فقط، live يرد على الجميع. متغير CHATBOT_MODE في الاستضافة له الأولوية.",
   "mode": "test",
-  "testers": { "facebook": ["26161907663471376"], "instagram": [] },
+  "testers": { "facebook": ["26161907663471376"], "instagram": ["1019900510732625"] },
   "consoleKeySha256": "1cd2a27860e9ff82530d66293d4d75d61b1df1559fcf078c1eb984d8c5b450bc"
 }
