@@ -8,6 +8,7 @@ const cloudinary = require('cloudinary').v2;
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
 const { detectGender } = require('./gender_detector');
+const { createChatbot } = require('./chatbot');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -40,7 +41,8 @@ const upload = multer({
 });
 
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
+// النص الخام للويبهوك محفوظ عشان شات بوت الرسائل يتحقق من توقيع ميتا
+app.use(express.json({ limit: '50mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/webhook')) req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -550,6 +552,11 @@ app.get('/api/webhook', (req, res) => {
         res.sendStatus(403);
     }
 });
+
+// شات بوت رسائل ماسنجر (تحت التعديل، CHATBOT_MODE=draft افتراضيًا): خطوة مستقلة لا تغير معالج التعليقات اللي بعدها
+const chatbot = createChatbot({ db: supabaseAdmin, getToken: (pageId) => resolvePageToken(pageId) });
+app.use('/api/chatbot', chatbot.router);
+app.post('/api/webhook', chatbot.tap);
 
 // 2. مسار استقبال ومعالجة أحداث الويبهوك التلقائية (POST /api/webhook)
 app.post('/api/webhook', async (req, res) => {

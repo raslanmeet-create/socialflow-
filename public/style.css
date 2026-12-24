@@ -8551,3 +8551,21 @@ textarea:focus {
 }
 
 
+
+/* شات بوت ماسنجر (تحت التعديل) */
+.chatbot-card { border: 1px dashed var(--warning); border-radius: 14px; padding: 18px; margin-bottom: 22px; background: rgba(13, 20, 36, 0.6); }
+.chatbot-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.chatbot-head h3 { margin: 0 0 4px; font-size: 17px; }
+.chatbot-head p { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.chatbot-pill { padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; background: var(--warning); color: #1a1200; }
+.chatbot-pill[data-mode="live"] { background: var(--success); color: #03130c; }
+.chatbot-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin: 14px 0; padding: 0; font-size: 13px; color: var(--text-secondary); }
+.chatbot-checks .done { color: var(--success); }
+.chatbot-log { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; margin-bottom: 12px; }
+.chatbot-log p { margin: 0; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; max-width: 85%; }
+.chatbot-log .me { align-self: flex-start; background: #0b57d0; color: #fff; }
+.chatbot-log .bot { align-self: flex-end; background: var(--brand-navy-surface); }
+.chatbot-options { align-self: flex-end; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.chatbot-options button, .chatbot-send { border: 1px solid var(--accent); background: transparent; color: var(--text-primary); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.chatbot-try { display: flex; gap: 8px; }
+.chatbot-try .settings-input { min-width: 0; }

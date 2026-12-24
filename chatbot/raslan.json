@@ -1,0 +1,27 @@
+{
+  "name": { "ar": "رسلان للتسويق", "en": "Raslans Marketing" },
+  "phone": "01020942335",
+  "whatsapp": "https://wa.me/201020942335",
+  "email": "info@raslans.net",
+  "site": "https://raslans.net",
+  "hours": { "ar": "من السبت إلى الخميس على مدار اليوم. الجمعة إجازة.", "en": "Saturday to Thursday, around the clock. Closed on Friday." },
+  "location": { "ar": "الشيخ زايد، مصر", "en": "Sheikh Zayed, Egypt" },
+  "packages": [
+    { "name": "Launch", "egp": "4,500", "sar": "1,200", "per": { "ar": "لمرة واحدة", "en": "one-time" }, "d": { "ar": "موقع تعريفي وهوية بصرية أساسية وربط بخرائط جوجل", "en": "company website, basic visual identity and Google Maps setup" } },
+    { "name": "Growth", "egp": "6,000", "sar": "1,850", "per": { "ar": "شهريًا", "en": "monthly" }, "d": { "ar": "موقع متكامل وSEO وتحسين الظهور في الخرائط وخطة محتوى", "en": "full website, SEO, local visibility and a content plan" } },
+    { "name": "Performance", "egp": "9,500", "sar": "2,950", "per": { "ar": "شهريًا", "en": "monthly" }, "d": { "ar": "مميزات Growth مع حملات Google أو Meta وصفحات هبوط", "en": "Growth plus Google or Meta campaigns and landing pages" } },
+    { "name": "Authority", "egp": "15,500", "sar": "4,900", "per": { "ar": "شهريًا", "en": "monthly" }, "d": { "ar": "مميزات Performance مع علاقات عامة رقمية ومحتوى مرجعي", "en": "Performance plus digital PR and reference content" } }
+  ],
+  "services": [
+    { "id": "VERIFY", "page": "meta-verification", "match": ["توثيق", "اوثق", "علامه زرقا", "verification", "verify"], "name": { "ar": "توثيق حساب Meta", "en": "Meta verification" }, "d": { "ar": "بنجهز معاك المستندات ونتابع طلب توثيق النشاط على Meta. المطلوب سجل تجاري وبطاقة ضريبية، وقرار القبول عند Meta.", "en": "We prepare your documents and follow up the Meta business verification request. A commercial register and tax card are needed, and the decision is made by Meta." } },
+    { "id": "WEB", "page": "custom-websites", "match": ["موقع", "مواقع", "ويبسايت", "ويب سايت", "متجر", "website", "web design", "online store", "landing page"], "name": { "ar": "تصميم مواقع", "en": "Websites" }, "d": { "ar": "تصميم وبرمجة مواقع ومتاجر بكود مخصص، سريعة ومهيأة لمحركات البحث.", "en": "Custom-coded websites and stores, fast and ready for search engines." } },
+    { "id": "MAPS", "page": "google-maps", "match": ["خرائط", "خريطه", "جوجل ماب", "maps", "business profile"], "name": { "ar": "خرائط جوجل", "en": "Google Maps" }, "d": { "ar": "إنشاء وتحسين ملف نشاطك على خرائط جوجل عشان العملاء القريبين يلاقوك.", "en": "We create and improve your Google Maps profile so nearby customers can find you." } },
+    { "id": "GOOGLE", "page": "google-ads", "match": ["اعلانات جوجل", "اعلان جوجل", "جوجل ادز", "google ads", "adwords"], "name": { "ar": "إعلانات Google", "en": "Google Ads" }, "d": { "ar": "إدارة حملات Google من اختيار الكلمات وكتابة الإعلانات لحد التتبع والتقارير.", "en": "Google campaigns managed end to end, from keywords and ad copy to tracking and reports." } },
+    { "id": "SEO", "page": "seo", "match": ["سيو", "=seo", "محركات البحث", "اظهر في جوجل", "اول صفحه", "search engine", "ranking"], "name": { "ar": "SEO", "en": "SEO" }, "d": { "ar": "تحسين الموقع والمحتوى للظهور في نتائج البحث. النتائج عادة بتبدأ تبان من 3 إلى 6 شهور حسب المنافسة. وتقدر تعمل فحص مجاني لموقعك: https://raslans.net/pages/seo-audit.html", "en": "Site and content improvements for search visibility. Results usually start to show in 3 to 6 months, depending on competition." } },
+    { "id": "SOCIAL", "page": "social-media", "match": ["سوشيال", "اداره صفح", "اداره الصفح", "بوستات", "social media", "manage my page"], "name": { "ar": "إدارة السوشيال", "en": "Social media" }, "d": { "ar": "إدارة صفحاتك بخطة محتوى وتصميمات ومتابعة.", "en": "We manage your pages with a content plan, designs and follow-up." } },
+    { "id": "META", "page": "meta-ads", "match": ["اعلان", "حمله", "حملات", "ممول", "تمويل", "facebook ads", "meta ads", "=ads", "campaign", "advert"], "name": { "ar": "إعلانات Meta", "en": "Meta Ads" }, "d": { "ar": "إدارة حملات فيسبوك وإنستجرام: التخطيط والإعلانات والاستهداف والتقارير. ميزانية الإعلان بتتحدد حسب نشاطك.", "en": "Facebook and Instagram campaigns: planning, ads, targeting and reports. The ad budget depends on your business." } },
+    { "id": "DESIGN", "page": "graphic-design", "match": ["تصميم", "لوجو", "هويه بصريه", "جرافيك", "logo", "branding", "graphic"], "name": { "ar": "تصميم جرافيك", "en": "Graphic design" }, "d": { "ar": "هوية بصرية ولوجو وتصميمات سوشيال ومواد دعائية.", "en": "Logos, visual identity, social media designs and marketing material." } },
+    { "id": "VIDEO", "page": "media-production", "match": ["تصوير", "فيديو", "ريلز", "مونتاج", "video", "reels", "filming"], "name": { "ar": "تصوير وفيديو", "en": "Video production" }, "d": { "ar": "تصوير إعلانات وريلز ومونتاج.", "en": "Ad filming, reels and editing." } },
+    { "id": "PR", "page": "digital-pr", "match": ["مقال", "صحف", "جرايد", "جرائد", "نشر رقمي", "علاقات عامه", "press", "=pr", "article"], "name": { "ar": "نشر ومقالات", "en": "Digital PR" }, "d": { "ar": "كتابة ونشر مقالات صحفية ومحتوى تعريفي عن نشاطك.", "en": "Press articles and reference content about your business, written and published." } }
+  ]
+}

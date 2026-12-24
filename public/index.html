@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1797419646187">
+    <link rel="stylesheet" href="style.css?v=v_1798153246633">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -711,6 +711,23 @@
 
         <!-- قسم الرد التلقائي الذكي على المنشورات بالذكاء الاصطناعي (AI Auto-Reply Bot) -->
         <section class="card autoreply-card" id="autoReplySection" style="display: none;">
+            <!-- شات بوت ماسنجر: تحت التعديل، لا يرد على العملاء حتى الإطلاق -->
+            <div class="chatbot-card" id="chatbotCard">
+                <div class="chatbot-head">
+                    <div>
+                        <h3>شات بوت رسائل ماسنجر - رسلان للتسويق</h3>
+                        <p id="chatbotNote">البوت مقفول ولا يرد على أي عميل. الرد على التعليقات شغال زي ما هو.</p>
+                    </div>
+                    <span class="chatbot-pill" id="chatbotPill" data-mode="draft">تحت التعديل - غير جاهز</span>
+                </div>
+                <ul class="chatbot-checks" id="chatbotChecks"></ul>
+                <div class="chatbot-log" id="chatbotLog" aria-live="polite"></div>
+                <form class="chatbot-try" id="chatbotForm">
+                    <input type="text" id="chatbotInput" class="settings-input" maxlength="1000" autocomplete="off" aria-label="رسالة تجربة" placeholder="جرب رسالة، مثال: بكام تصميم موقع؟">
+                    <button type="submit" class="chatbot-send">تجربة</button>
+                </form>
+            </div>
+
             <div class="autoreply-header">
                 <div class="autoreply-title-group">
                     <div class="autoreply-icon-badge">🤖</div>
@@ -2550,6 +2567,6 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="app.js?v=v_1797419646187"></script>
+    <script src="app.js?v=v_1798153246633"></script>
 </body>
 </html>

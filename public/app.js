@@ -1256,6 +1256,73 @@ async function loadScheduledPosts() {
 // ========================================================
 
 // 1. دالة التبديل بين التبويبات
+// شات بوت ماسنجر (تحت التعديل): عرض الحالة وتجربة الردود داخل اللوحة فقط
+const CHATBOT_MODES = {
+    draft: ['تحت التعديل - غير جاهز', 'البوت مقفول ولا يرد على أي عميل. الرد على التعليقات شغال زي ما هو.'],
+    test: ['وضع الاختبار', 'البوت يرد على حسابات الاختبار المحددة فقط.'],
+    live: ['شغال', 'البوت يرد على رسائل الصفحة.']
+};
+const CHATBOT_CHECKS = { token: 'توكن الصفحة', secret: 'سر التطبيق', tables: 'جداول قاعدة البيانات' };
+
+async function loadChatbotUI() {
+    try {
+        const d = await (await fetch('/api/chatbot/status')).json();
+        const [label, note] = CHATBOT_MODES[d.mode];
+        const pill = document.getElementById('chatbotPill');
+        pill.dataset.mode = d.mode;
+        pill.textContent = label;
+        document.getElementById('chatbotNote').textContent = note;
+        document.getElementById('chatbotChecks').replaceChildren(...Object.entries(CHATBOT_CHECKS).map(([k, name]) => {
+            const li = document.createElement('li');
+            li.className = d.checks[k] ? 'done' : '';
+            li.textContent = `${name}: ${d.checks[k] ? 'جاهز' : 'ناقص'}`;
+            return li;
+        }));
+    } catch (e) {
+        document.getElementById('chatbotNote').textContent = 'تعذر قراءة حالة البوت.';
+    }
+}
+
+async function tryChatbot(text, payload = '') {
+    const log = document.getElementById('chatbotLog');
+    const bubble = (cls, t) => {
+        const p = document.createElement('p');
+        p.className = cls;
+        p.textContent = t;
+        log.append(p);
+        return p;
+    };
+    const first = !log.children.length;
+    bubble('me', text);
+    try {
+        const r = await (await fetch('/api/chatbot/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: payload ? '' : text, payload, first }) })).json();
+        bubble('bot', r.text);
+        const row = document.createElement('div');
+        row.className = 'chatbot-options';
+        r.buttons.forEach((b) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = b.title;
+            btn.addEventListener('click', () => tryChatbot(b.title, b.payload));
+            row.append(btn);
+        });
+        if (r.handoff) row.textContent = 'هنا البوت يسكت وموظف يكمل المحادثة.';
+        log.append(row);
+    } catch (e) {
+        bubble('bot', 'تعذر تشغيل التجربة.');
+    }
+    log.scrollTop = log.scrollHeight;
+}
+
+document.getElementById('chatbotForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('chatbotInput');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    tryChatbot(text);
+});
+
 function switchTab(tabName) {
     if (tabBtnComposer) tabBtnComposer.classList.remove('active');
     if (tabBtnPlanner) tabBtnPlanner.classList.remove('active');
@@ -1284,6 +1351,7 @@ function switchTab(tabName) {
             autoReplySection.style.display = 'block';
             autoReplySection.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+        loadChatbotUI();
         loadAutoReplyConfigUI();
         loadAutoReplyLogsUI();
     } else if (tabName === 'telegram-groups') {
