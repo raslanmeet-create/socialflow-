@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>SocialBot Pro - Inbox</title>
+<link rel="icon" href="logo.png">
+<style>
+:root { --ink: #101828; --soft: #55607a; --line: #dce1ea; --bg: #f3f5f9; --blue: #0a53c7; --ok: #0b6b43; --warn: #8a4b00; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; background: #fff; border-bottom: 1px solid var(--line); }
+header img { width: 36px; height: 36px; border-radius: 8px; }
+header b { font-size: 18px; } header span { color: var(--soft); font-size: 14px; }
+main { max-width: 1120px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 20px; }
+section { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+h1, h2 { font-size: 17px; margin: 0 0 4px; } p.hint { margin: 0 0 12px; color: var(--soft); font-size: 14px; }
+.side { display: grid; gap: 20px; align-content: start; }
+label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+select, input, textarea { width: 100%; font: inherit; color: inherit; padding: 10px 12px; border: 1px solid #aab3c5; border-radius: 8px; background: #fff; }
+textarea { resize: vertical; min-height: 76px; }
+button { font: inherit; font-weight: 600; padding: 10px 18px; border: 1px solid var(--blue); border-radius: 8px; background: var(--blue); color: #fff; cursor: pointer; }
+button.plain { background: #fff; color: var(--blue); } button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #7fb0ff; outline-offset: 2px; }
+.asset { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px; background: var(--bg); border-radius: 8px; }
+.asset img { width: 44px; height: 44px; border-radius: 50%; } .asset div { min-width: 0; overflow-wrap: anywhere; } .asset small { color: var(--soft); display: block; }
+#state { font-weight: 600; margin: 0 0 12px; } #state[data-on="true"] { color: var(--ok); } #state[data-on="false"] { color: var(--warn); }
+#log { height: 400px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; margin: 12px 0; background: var(--bg); border-radius: 10px; }
+.m { max-width: 78%; align-self: flex-start; } .m.out { align-self: flex-end; }
+.m div { padding: 10px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
+.m.out div { background: var(--blue); border-color: var(--blue); color: #fff; } .m small { color: var(--soft); font-size: 12px; } .m.out small { display: block; text-align: right; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+#note { margin: 0; font-size: 14px; color: var(--soft); } #note.bad { color: #a4161a; font-weight: 600; } #note.good { color: var(--ok); font-weight: 600; }
+#gate { max-width: 420px; margin: 60px auto; } #gate button { margin-top: 14px; }
+[hidden] { display: none !important; }
+@media (max-width: 820px) { main { grid-template-columns: minmax(0, 1fr); padding: 14px; } #log { height: 340px; } }
+</style>
+</head>
+<body>
+<header><img src="logo.png" alt=""><div><b>SocialBot Pro</b><br><span>Customer inbox for Messenger and Instagram</span></div></header>
+
+<section id="gate">
+  <h1>Open the inbox</h1>
+  <p class="hint">Enter the access key you were given.</p>
+  <form id="gateForm"><label for="key">Access key</label><input id="key" type="password" autocomplete="off" required><button>Open inbox</button></form>
+  <p id="gateNote" role="alert"></p>
+</section>
+
+<main id="app" hidden>
+  <div class="side">
+    <section>
+      <h2>1. Choose the business account</h2>
+      <p class="hint">Messages are read and sent on behalf of the account you select here.</p>
+      <label for="asset">Facebook Page or Instagram account</label>
+      <select id="asset"></select>
+      <div class="asset"><img id="pic" alt=""><div><b id="assetName"></b><small id="assetId"></small></div></div>
+    </section>
+    <section>
+      <h2>2. Automated assistant</h2>
+      <p class="hint">When it is on, customers who message the account get an instant answer about services, packages and contact details. They can ask for a person at any time.</p>
+      <p id="state" role="status"></p>
+      <button class="plain" id="toggle" type="button"></button>
+    </section>
+  </div>
+  <section>
+    <h2>3. Conversation with <span id="who"></span></h2>
+    <p class="hint">White messages come from the customer. Blue messages were sent by this app on behalf of the business.</p>
+    <div id="log" tabindex="0" role="log" aria-label="Conversation"></div>
+    <form id="sendForm">
+      <label for="text">Reply to the customer</label>
+      <textarea id="text" maxlength="900" placeholder="Write a reply" dir="auto"></textarea>
+      <div class="row"><p id="note" role="status">The reply is delivered to the customer in the native Messenger or Instagram app.</p><button id="send">Send message</button></div>
+    </form>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let key = sessionStorage.getItem('inboxKey') || '', assets = [], seen = '', timer;
+
+async function api(path, body) {
+  const r = await fetch('/api/chatbot/console' + path, { method: body ? 'POST' : 'GET', headers: { 'x-console-key': key, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'The request failed. Try again.');
+  return d;
+}
+const platform = () => $('asset').value;
+const note = (t, c = '') => { $('note').textContent = t; $('note').className = c; };
+
+function showAsset() {
+  const a = assets.find((x) => x.platform === platform());
+  $('pic').src = a.picture; $('assetName').textContent = a.name;
+  $('assetId').textContent = (a.platform === 'facebook' ? 'Facebook Page ID ' : 'Instagram account ID ') + a.id;
+}
+async function load() {
+  const p = platform();
+  try {
+    const d = await api('/thread?platform=' + p);
+    if (p !== platform()) return;
+    $('who').textContent = d.contact.name;
+    $('state').dataset.on = d.automated; $('state').textContent = d.automated ? 'The assistant is on for this conversation' : 'Paused: a person is handling this conversation';
+    $('toggle').textContent = d.automated ? 'Pause the assistant' : 'Turn the assistant on'; $('toggle').dataset.on = d.automated;
+    $('send').disabled = $('toggle').disabled = false;
+    const sig = p + JSON.stringify(d.messages.map((m) => m.id));
+    if (sig === seen) return;
+    seen = sig;
+    $('log').replaceChildren(...d.messages.map((m) => {
+      const w = document.createElement('div'), b = document.createElement('div'), s = document.createElement('small');
+      w.className = m.out ? 'm out' : 'm'; b.textContent = m.text; b.dir = 'auto';
+      s.textContent = (m.out ? 'Business' : 'Customer') + ', ' + new Date(m.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      w.append(b, s); return w;
+    }));
+    $('log').scrollTop = $('log').scrollHeight;
+  } catch (e) {
+    if (p !== platform()) return;
+    seen = ''; $('who').textContent = 'the customer'; $('log').textContent = e.message; $('send').disabled = $('toggle').disabled = true;
+  }
+}
+async function open() {
+  const d = await api('/assets');
+  assets = d.assets;
+  $('asset').replaceChildren(...assets.map((a) => new Option((a.platform === 'facebook' ? 'Facebook Page: ' : 'Instagram: ') + a.name, a.platform)));
+  $('gate').hidden = true; $('app').hidden = false; sessionStorage.setItem('inboxKey', key);
+  showAsset(); await load();
+  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) load(); }, 4000);
+}
+$('gateForm').addEventListener('submit', async (e) => { e.preventDefault(); key = $('key').value.trim(); try { await open(); } catch (err) { $('gateNote').textContent = err.message; } });
+$('asset').addEventListener('change', () => { note('The reply is delivered to the customer in the native Messenger or Instagram app.'); showAsset(); $('log').textContent = 'Loading the conversation'; load(); });
+$('toggle').addEventListener('click', async () => { $('toggle').disabled = true; try { await api('/automation', { platform: platform(), on: $('toggle').dataset.on !== 'true' }); } catch (e) { note(e.message, 'bad'); } await load(); });
+$('sendForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text) return note('Write a message first.', 'bad');
+  $('send').disabled = true; note('Sending');
+  try { await api('/send', { platform: platform(), text }); $('text').value = ''; note('Message sent and accepted by Meta.', 'good'); } catch (err) { note(err.message, 'bad'); }
+  $('send').disabled = false; load();
+});
+if (key) open().catch(() => { sessionStorage.removeItem('inboxKey'); });
+</script>
+</body>
+</html>

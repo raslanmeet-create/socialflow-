@@ -1262,7 +1262,7 @@ const CHATBOT_MODES = {
     test: ['وضع الاختبار', 'البوت يرد على حسابات الاختبار المحددة فقط.'],
     live: ['شغال', 'البوت يرد على رسائل الصفحة.']
 };
-const CHATBOT_CHECKS = { token: 'توكن الصفحة', secret: 'سر التطبيق', tables: 'جداول قاعدة البيانات' };
+const CHATBOT_CHECKS = { token: 'توكن الصفحة', tables: 'جداول قاعدة البيانات' };
 
 async function loadChatbotUI() {
     try {
