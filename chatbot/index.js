@@ -1,9 +1,10 @@
 // شات بوت رسائل ماسنجر لصفحة رسلان للتسويق. لا يغير أي حاجة في بوت الرد على التعليقات.
-// الوضع الافتراضي "draft": تحت التعديل، ولا يرسل أي رسالة لأي عميل.
+// الوضع الافتراضي من launch.json، وأي قيمة غير معروفة = draft (لا يرسل أي رسالة).
 //   CHATBOT_MODE=draft  مقفول   |   test  يرد على CHATBOT_TEST_IDS فقط   |   live  يرد على الجميع
 const express = require('express');
 const crypto = require('crypto');
 const { reply } = require('./engine');
+const launch = require('./launch.json');
 
 const MARK = 'raslan-chatbot';
 const PAUSE_MS = 12 * 3600 * 1000;   // مدة سكوت البوت بعد التحويل لموظف
@@ -11,11 +12,11 @@ const FIRST_MS = 24 * 3600 * 1000;   // إعادة التعريف بأنه رد 
 
 const env = (k) => (process.env[k] || '').trim();
 const conf = () => ({
-    mode: ['test', 'live'].includes(env('CHATBOT_MODE')) ? env('CHATBOT_MODE') : 'draft',
+    mode: ['test', 'live'].find((m) => m === (env('CHATBOT_MODE') || launch.mode)) || 'draft',
     pageId: env('CHATBOT_PAGE_ID') || '1036372629556993', // صفحة رسلان للتسويق
     appId: env('CHATBOT_APP_ID') || '964081959877943',   // تطبيق SocialBot Pro
     secret: env('CHATBOT_APP_SECRET'),
-    testers: env('CHATBOT_TEST_IDS').split(',').map((s) => s.trim()).filter(Boolean),
+    testers: (env('CHATBOT_TEST_IDS') || launch.testers.join(',')).split(',').map((s) => s.trim()).filter(Boolean),
     version: env('CHATBOT_GRAPH_VERSION') || 'v24.0'
 });
 

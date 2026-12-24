@@ -41,10 +41,10 @@ for (const l of ['ar', 'en']) for (const p of payloads) {
     const msg = (id, text, extra = {}) => ({ sender: { id }, recipient: { id: 'P' }, timestamp: ++k, message: { mid: 'm' + k, text, ...extra } });
     const echo = (to, app_id) => ({ sender: { id: 'P' }, recipient: { id: to }, timestamp: ++k, message: { mid: 'e' + k, text: 'x', is_echo: true, app_id } });
     const ok = (c, m) => { assert(c, m); n++; };
-    delete process.env.CHATBOT_MODE; delete process.env.CHATBOT_TEST_IDS;
+    process.env.CHATBOT_MODE = 'draft'; delete process.env.CHATBOT_TEST_IDS;
     Object.assign(process.env, { CHATBOT_PAGE_ID: 'P', CHATBOT_APP_SECRET: 'S', CHATBOT_APP_ID: '9' });
 
-    ok((await (await fetch(base + '/api/chatbot/status')).json()).mode === 'draft', 'الافتراضي draft');
+    ok((await (await fetch(base + '/api/chatbot/status')).json()).mode === 'draft', 'draft');
     await post(msg('u1', 'بكام')); ok(!sent.length, 'draft لا يرسل');
     process.env.CHATBOT_MODE = 'on'; await post(msg('u1', 'بكام')); ok(!sent.length, 'قيمة غير معروفة = draft');
     process.env.CHATBOT_MODE = 'test'; await post(msg('u1', 'بكام')); ok(!sent.length, 'test لا يرد على غير المختبرين');
