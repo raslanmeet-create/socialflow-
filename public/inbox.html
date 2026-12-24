@@ -59,14 +59,14 @@ button.plain { background: #fff; color: var(--blue); } button:disabled { opacity
     <section>
       <h2>2. Automated assistant</h2>
       <p class="hint">When it is on, customers who message the account get an instant answer about services, packages and contact details. They can ask for a person at any time.</p>
-      <p id="state" role="status"></p>
-      <button class="plain" id="toggle" type="button"></button>
+      <p id="state" role="status">Checking the assistant</p>
+      <button class="plain" id="toggle" type="button" disabled>Pause the assistant</button>
     </section>
   </div>
   <section>
-    <h2>3. Conversation with <span id="who"></span></h2>
-    <p class="hint">White messages come from the customer. Blue messages were sent by this app on behalf of the business.</p>
-    <div id="log" tabindex="0" role="log" aria-label="Conversation"></div>
+    <h2>3. Conversation with <span id="who">the customer</span></h2>
+    <p class="hint">White messages come from the customer. Blue messages were sent on behalf of the business.</p>
+    <div id="log" tabindex="0" role="log" aria-label="Conversation">Loading the conversation</div>
     <form id="sendForm">
       <label for="text">Reply to the customer</label>
       <textarea id="text" maxlength="900" placeholder="Write a reply" dir="auto"></textarea>
