@@ -238,18 +238,26 @@ function createWorker({
         helperOpen[platform] = true;
         setAccount(platform, 'connecting');
         try {
-            await notify(`🔑 <b>ربط ${label}</b>\nفتحت نافذة Chrome على الجهاز: سجّل دخولك، ثم اقفل النافذة وسأكمل وحدي.`);
-            await openWindow(platform, list[platform].loginUrl);
-            while (busy) await new Promise(r => setTimeout(r, 1000));
-            busy = true;
+            const check = async () => {
+                while (busy) await new Promise(r => setTimeout(r, 1000));
+                busy = true;
+                try {
+                    await run(platform, async page => {
+                        const { identity } = await list[platform].session(page, {});
+                        if (identity) cfg.handle = identity;
+                        await list[platform].compose(page, cfg, { text: 'تجربة داخلية بدون نشر\nسطر ثان #تجربة', mediaPath: path.join(__dirname, 'logo.png') });
+                    });
+                } finally {
+                    busy = false;
+                }
+            };
             try {
-                await run(platform, async page => {
-                    const { identity } = await list[platform].session(page, {});
-                    if (identity) cfg.handle = identity;
-                    await list[platform].compose(page, cfg, { text: 'تجربة داخلية بدون نشر\nسطر ثان #تجربة', mediaPath: path.join(__dirname, 'logo.png') });
-                });
-            } finally {
-                busy = false;
+                await check(); // الجلسة المحفوظة تكفي لو ما زالت سليمة
+            } catch (e) {
+                if (!e.blocked) throw e;
+                await notify(`🔑 <b>ربط ${label}</b>\nفتحت نافذة Chrome على الجهاز: سجّل دخولك، ثم اقفل النافذة وسأكمل وحدي.`);
+                await openWindow(platform, list[platform].loginUrl);
+                await check();
             }
             const before = getConfig()[platform] || {};
             setConfig({ ...getConfig(), [platform]: { ...cfg, enabled: true, enabledAt: (before.enabled && before.enabledAt) || now().toISOString() } });

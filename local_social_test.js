@@ -72,22 +72,27 @@ const tests = {
         assert.equal(c.sent.length, 5);
     },
     async 'الربط من الموقع: يفتح نافذة مرة واحدة ثم يفعّل المنصة بدون نشر'() {
-        const c = setup({ posts: [], config: { linkedin: undefined } });
+        let out = true;
+        const c = setup({ posts: [], config: { linkedin: undefined }, behave: { session: () => { if (out) throw new BlockedError('دخول', 'u'); } } });
         c.owner.auto_reply_config.local_social = { requests: { linkedin: { action: 'connect', at: 't1', companyUrl: 'u', pageName: 'رسلان' } } };
-        await c.worker.tick(); await c.worker.tick();
+        c.config.twitter.enabled = false;
+        await c.worker.tick(); await new Promise(r => setTimeout(r, 1200)); await c.worker.tick();
         assert.equal(c.windows, 1); assert.ok(!c.config.linkedin?.enabled);
-        c.closeWindow(); await settle(); await c.worker.tick(); await c.make().tick();
+        out = false; c.closeWindow(); await settle(); await c.worker.tick(); await c.make().tick();
         assert.equal(c.windows, 1); assert.equal(c.config.linkedin.enabled, true); assert.equal(c.sent.length, 0);
         const cfg = c.owner.auto_reply_config;
         assert.equal(cfg.local_social.accounts.linkedin.status, 'connected'); assert.equal(cfg.keep, 1);
         cfg.local_social.requests.linkedin = { action: 'off', at: 't2' };
         await c.worker.tick();
         assert.equal(c.config.linkedin.enabled, false);
+        c.owner.auto_reply_config.local_social.requests.linkedin = { action: 'connect', at: 't3', companyUrl: 'u', pageName: 'رسلان' };
+        await c.worker.tick(); await new Promise(r => setTimeout(r, 1200));
+        assert.equal(c.windows, 1); assert.equal(c.config.linkedin.enabled, true); // الجلسة سليمة: بدون نافذة
     },
     async 'فشل الربط لا يفعّل المنصة'() {
         const c = setup({ posts: [], config: { twitter: undefined }, behave: { session: () => { throw new BlockedError('دخول', 'u'); } } });
         c.owner.auto_reply_config.local_social = { requests: { twitter: { action: 'connect', at: 't1' } } };
-        await c.worker.tick(); c.closeWindow(); await settle(); await c.worker.tick();
+        await c.worker.tick(); await new Promise(r => setTimeout(r, 1200)); c.closeWindow(); await settle(); await c.worker.tick();
         assert.ok(!c.config.twitter?.enabled); assert.equal(c.owner.auto_reply_config.local_social.accounts.twitter.status, 'error');
     },
     async 'لا ينشر بعد فوات 36 ساعة'() {

@@ -35,91 +35,9 @@ async function typeText(page, editor, text) {
         if (i < lines.length - 1) await page.keyboard.press('Enter');
     }
     await sleep(800);
-    const typed = await editor.evaluate(el => el.innerText);
+    const typed = await editor.evaluate(el => el.tagName === 'TEXTAREA' ? el.value : el.innerText);
     const flat = s => String(s).replace(/[\s\u200b\u200e\u200f\ufeff]+/g, '');
     if (flat(typed) !== flat(text)) throw new Error('النص داخل صندوق الكتابة لا يطابق نص المنشور، فلم يتم النشر.');
-}
-
-// ───────────── X ─────────────
-const X_BLOCKED = /x\.com\/(login|account\/access|i\/flow\/|i\/jf\/onboarding|logout)/;
-function xCheck(page) {
-    if (X_BLOCKED.test(page.url())) throw new BlockedError('X يطلب تسجيل الدخول أو التحقق', page.url());
-}
-
-const twitter = {
-    label: 'X (تويتر)',
-    loginUrl: 'https://x.com/login',
-
-    async session(page, cfg) {
-        await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded', timeout: 60000 });
-        const handle = await poll(async () => {
-            xCheck(page);
-            if (await page.$('[data-testid="loginButton"], a[href*="mode=login"], a[href="/login"]')) throw new BlockedError('X يطلب تسجيل الدخول', page.url());
-            return page.$eval('[data-testid="AppTabBar_Profile_Link"]', a => a.getAttribute('href').replace('/', '')).catch(() => null);
-        }, 30000);
-        if (!handle) throw new Error('لم تكتمل صفحة X.');
-        if (cfg.handle && cfg.handle.toLowerCase() !== handle.toLowerCase()) {
-            throw new FatalError(`الحساب المفتوح @${handle} ليس الحساب المحدد @${cfg.handle}.`);
-        }
-        return { identity: handle };
-    },
-
-    async compose(page, cfg, { text, mediaPath }) {
-        await page.goto('https://x.com/compose/post', { waitUntil: 'domcontentloaded', timeout: 60000 });
-        const editor = await poll(async () => { xCheck(page); return page.$('[role="dialog"] [data-testid="tweetTextarea_0"]'); }, 30000);
-        if (!editor) throw new Error('لم يظهر صندوق كتابة X.');
-        if (text) await typeText(page, editor, text);
-        if (mediaPath) {
-            const input = await page.$('[role="dialog"] input[data-testid="fileInput"]') || await page.$('input[data-testid="fileInput"]');
-            if (!input) throw new Error('لم يظهر زر إرفاق الوسائط في X.');
-            await input.uploadFile(mediaPath);
-            if (!await poll(() => page.$('[data-testid="attachments"]'), 60000)) throw new Error('لم تظهر الوسائط في X.');
-        }
-        const ready = await poll(async () => {
-            xCheck(page);
-            return page.$eval('[data-testid="tweetButton"]', b => !b.disabled && b.getAttribute('aria-disabled') !== 'true');
-        }, mediaPath ? 300000 : 15000);
-        if (!ready) throw new Error('زر النشر في X غير متاح (النص أطول من المسموح أو الوسائط لم تكتمل).');
-    },
-
-    async submit(page) {
-        const reply = page.waitForResponse(r => /\/CreateTweet/.test(r.url()) && r.request().method() === 'POST', { timeout: 60000 }).catch(() => null);
-        await page.click('[data-testid="tweetButton"]');
-        const res = await reply;
-        if (!res) { xCheck(page); return null; }
-        const body = await res.json().catch(() => null);
-        const id = body?.data?.create_tweet?.tweet_results?.result?.rest_id;
-        if (id) return { url: `https://x.com/i/status/${id}` };
-        const err = body?.errors?.[0];
-        if (!err) return null;
-        // 226 = X اشتبه في نشاط آلي، 326/64 = الحساب مقفل أو موقوف
-        if ([226, 326, 64].includes(err.code)) throw new BlockedError('X أوقف النشر ويطلب مراجعة الحساب', 'https://x.com/home');
-        const rejected = new FatalError('رفض X المنشور: ' + String(err.message || err.code).slice(0, 200));
-        rejected.notPosted = true;
-        throw rejected;
-    },
-
-    async find(page, cfg, { text, since }) {
-        const snippet = snippetOf(text);
-        if (snippet.length < 15) return { state: 'unknown' };
-        const { identity } = await this.session(page, cfg);
-        await page.goto('https://x.com/' + identity, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        if (!await poll(() => page.$('article [data-testid="tweetText"]'), 30000)) return { state: 'unknown' };
-        await sleep(3000);
-        const items = await page.$$eval('article', list => list.map(a => ({
-            text: a.querySelector('[data-testid="tweetText"]')?.innerText || '',
-            at: a.querySelector('time')?.getAttribute('datetime') || null,
-            url: a.querySelector('time')?.closest('a')?.href || null
-        })));
-        const hit = items.find(i => squash(i.text).startsWith(snippet) && i.at && Date.parse(i.at) >= since - 120000);
-        return hit ? { state: 'found', url: hit.url } : { state: 'absent' };
-    }
-};
-
-// ───────────── لينكدإن ─────────────
-const LI_BLOCKED = /linkedin\.com\/(login|checkpoint|authwall|uas\/|signup|m\/login)/;
-function liCheck(page) {
-    if (LI_BLOCKED.test(page.url())) throw new BlockedError('لينكدإن يطلب تسجيل الدخول أو التحقق', page.url());
 }
 
 // زر ظاهر داخل نافذة الكتابة (أو الصفحة) بالاسم، مع البحث داخل Shadow DOM
@@ -144,9 +62,106 @@ async function button(page, source, { inDialog = false } = {}) {
     return h.asElement();
 }
 
+// ───────────── X ─────────────
+const X_BLOCKED = /x\.com\/(login|account\/access|i\/flow\/|i\/jf\/onboarding|logout)/;
+const X_POST = '^(post|نشر)$';
+function xCheck(page) {
+    if (X_BLOCKED.test(page.url())) throw new BlockedError('X يطلب تسجيل الدخول أو التحقق', page.url());
+}
+
+const twitter = {
+    label: 'X (تويتر)',
+    loginUrl: 'https://x.com/login',
+
+    async session(page, cfg) {
+        await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded', timeout: 60000 });
+        const handle = await poll(async () => {
+            xCheck(page);
+            if (await page.$('[data-testid="loginButton"], a[href*="mode=login"], a[href="/login"]')) throw new BlockedError('X يطلب تسجيل الدخول', page.url());
+            // زر الحساب في القائمة الجانبية ينتهي بـ @اسم_المستخدم، ورابط الملف الشخصي بديل له
+            return page.evaluate(() => {
+                for (const b of document.querySelectorAll('button')) {
+                    const m = b.innerText.trim().match(/@(\w{1,15})$/);
+                    if (m && !b.closest('article, main')) return m[1];
+                }
+                const link = document.querySelector('[data-testid="AppTabBar_Profile_Link"], a[aria-label="Profile"], a[aria-label="الملف الشخصي"]');
+                return link ? link.getAttribute('href').replace('/', '') : null;
+            });
+        }, 30000);
+        if (!handle) throw new Error('لم تكتمل صفحة X.');
+        if (cfg.handle && cfg.handle.toLowerCase() !== handle.toLowerCase()) {
+            throw new FatalError(`الحساب المفتوح @${handle} ليس الحساب المحدد @${cfg.handle}.`);
+        }
+        return { identity: handle };
+    },
+
+    async compose(page, cfg, { text, mediaPath }) {
+        await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded', timeout: 60000 });
+        const open = await poll(async () => { xCheck(page); return page.$('a[href="/compose/post"]'); }, 30000);
+        if (!open) throw new Error('لم يظهر زر إنشاء منشور في X.');
+        await sleep(2000);
+        await open.click();
+        const editor = await poll(async () => { xCheck(page); return page.$('[role="dialog"] textarea, [role="dialog"] [contenteditable="true"]'); }, 30000);
+        if (!editor) throw new Error('لم يظهر صندوق كتابة X.');
+        if (text) await typeText(page, editor, text);
+        if (mediaPath) {
+            const input = await page.$('[role="dialog"] input[type="file"]');
+            if (!input) throw new Error('لم يظهر زر إرفاق الوسائط في X.');
+            await input.uploadFile(mediaPath);
+            if (!await poll(() => page.$('[role="dialog"] img[src^="blob:"], [role="dialog"] video'), 60000)) throw new Error('لم تظهر الوسائط في X.');
+        }
+        const ready = await poll(async () => {
+            xCheck(page);
+            return button(page, X_POST, { inDialog: true });
+        }, mediaPath ? 300000 : 15000);
+        if (!ready) throw new Error('زر النشر في X غير متاح (النص أطول من المسموح أو الوسائط لم تكتمل).');
+    },
+
+    async submit(page) {
+        const post = await button(page, X_POST, { inDialog: true });
+        if (!post) throw new Error('اختفى زر النشر في X.');
+        const reply = page.waitForResponse(r => /\/Create(Tweet|Post|NoteTweet)/.test(r.url()) && r.request().method() === 'POST', { timeout: 60000 }).catch(() => null);
+        await post.click();
+        const res = await reply;
+        if (!res) { xCheck(page); return null; }
+        const body = await res.json().catch(() => null);
+        const id = body?.data?.create_tweet?.tweet_results?.result?.rest_id;
+        if (id) return { url: `https://x.com/i/status/${id}` };
+        const err = body?.errors?.[0];
+        if (!err) return null;
+        // 226 = X اشتبه في نشاط آلي، 326/64 = الحساب مقفل أو موقوف
+        if ([226, 326, 64].includes(err.code)) throw new BlockedError('X أوقف النشر ويطلب مراجعة الحساب', 'https://x.com/home');
+        const rejected = new FatalError('رفض X المنشور: ' + String(err.message || err.code).slice(0, 200));
+        rejected.notPosted = true;
+        throw rejected;
+    },
+
+    async find(page, cfg, { text, since }) {
+        const snippet = snippetOf(text);
+        if (snippet.length < 15) return { state: 'unknown' };
+        const { identity } = await this.session(page, cfg);
+        await page.goto('https://x.com/' + identity, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        if (!await poll(() => page.$('article time'), 30000)) return { state: 'unknown' };
+        await sleep(3000);
+        const items = await page.$$eval('article', list => list.map(a => ({
+            text: a.innerText,
+            at: a.querySelector('time')?.getAttribute('datetime') || null,
+            url: a.querySelector('time')?.closest('a')?.href || null
+        })));
+        const hit = items.find(i => squash(i.text).includes(snippet) && i.at && Date.parse(i.at) >= since - 120000);
+        return hit ? { state: 'found', url: hit.url } : { state: 'absent' };
+    }
+};
+
+// ───────────── لينكدإن ─────────────
+const LI_BLOCKED = /linkedin\.com\/(login|checkpoint|authwall|uas\/|signup|m\/login)/;
+function liCheck(page) {
+    if (LI_BLOCKED.test(page.url())) throw new BlockedError('لينكدإن يطلب تسجيل الدخول أو التحقق', page.url());
+}
+
 const LI = {
     start: '^(start a post|create a post|ابدأ منشور.*|بدء منشور|إنشاء منشور|انشاء منشور)$',
-    media: '^(add media|add a photo|add photo|photo|media|إضافة وسائط|إضافة صورة|صورة|وسائط)$',
+    media: '^(إضافة وسائط إعلامية|add media|add a photo|add photo|photo|media|إضافة وسائط|إضافة صورة|صورة|وسائط)$',
     next: '^(next|done|التالي|تم)$',
     post: '^(post|نشر)$'
 };
@@ -168,12 +183,13 @@ const linkedin = {
         await page.goto(cfg.companyUrl + '/admin/page-posts/published/', { waitUntil: 'domcontentloaded', timeout: 60000 });
         await sleep(4000);
         liCheck(page);
+        if (/\/404|unavailable/.test(page.url())) throw new FatalError('رابط صفحة لينكدإن غير صحيح: الصفحة غير موجودة.');
         if (!/\/company\/[^/]+\/admin/.test(page.url())) throw new FatalError('الحساب المفتوح ليس مديرًا لصفحة لينكدإن المحددة.');
 
         const start = await poll(() => button(page, LI.start), 30000);
         if (!start) throw new Error('لم يظهر زر «ابدأ منشورًا» في صفحة لينكدإن.');
         await start.click();
-        const findEditor = () => page.$('>>> [role="dialog"] >>> [contenteditable="true"]');
+        const findEditor = async () => (await page.$('[role="dialog"] [contenteditable="true"]')) || page.$('>>> [role="dialog"] >>> [contenteditable="true"]');
         if (!await poll(findEditor, 30000)) throw new Error('لم تظهر نافذة كتابة لينكدإن.');
 
         // تأكيد أن المنشور باسم الصفحة وليس الحساب الشخصي
