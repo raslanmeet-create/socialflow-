@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1798153246633">
+    <link rel="stylesheet" href="style.css?v=v_1798301901">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -248,6 +248,52 @@
                                     </label>
                                 </div>
                             </div>
+
+                            <div class="platform-column-box owner-only-platform" id="box-twitter" style="display: none;">
+                                <label class="platform-chip" for="plat-twitter">
+                                    <input type="checkbox" id="plat-twitter" value="twitter">
+                                    <div class="chip-content twitter">
+                                        <span class="icon">𝕏</span>
+                                        <span class="name">X (تويتر)</span>
+                                        <span class="check-icon">✓</span>
+                                    </div>
+                                </label>
+                                <div class="placement-pills-row"><span class="format-hint">💻 ينشر من جهازك</span></div>
+                            </div>
+
+                            <div class="platform-column-box owner-only-platform" id="box-linkedin" style="display: none;">
+                                <label class="platform-chip" for="plat-linkedin">
+                                    <input type="checkbox" id="plat-linkedin" value="linkedin">
+                                    <div class="chip-content linkedin">
+                                        <span class="icon">💼</span>
+                                        <span class="name">LinkedIn</span>
+                                        <span class="check-icon">✓</span>
+                                    </div>
+                                </label>
+                                <div class="placement-pills-row"><span class="format-hint">💻 ينشر من جهازك</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ربط حسابات X ولينكدإن (لصاحب المنصة فقط) -->
+                    <div class="form-group owner-only-platform" id="localAccountsBox" style="display: none;">
+                        <label class="section-label">حسابات X ولينكدإن (تنشر من جهازك):</label>
+                        <div class="local-accounts">
+                            <div class="local-account-row" data-local-platform="twitter">
+                                <strong>𝕏 تويتر</strong>
+                                <span class="local-account-status">جاري الفحص...</span>
+                                <button type="button" class="btn-manage-pages" data-local-action="connect">🔗 ربط الحساب</button>
+                                <button type="button" class="btn-manage-pages" data-local-action="off">إيقاف</button>
+                            </div>
+                            <div class="local-account-row" data-local-platform="linkedin">
+                                <strong>💼 لينكدإن</strong>
+                                <span class="local-account-status">جاري الفحص...</span>
+                                <input type="url" id="liCompanyUrl" class="form-select" placeholder="رابط صفحة الشركة على لينكدإن">
+                                <input type="text" id="liPageName" class="form-select" placeholder="اسم الصفحة كما يظهر على لينكدإن">
+                                <button type="button" class="btn-manage-pages" data-local-action="connect">🔗 ربط الحساب</button>
+                                <button type="button" class="btn-manage-pages" data-local-action="off">إيقاف</button>
+                            </div>
+                            <span class="format-hint" id="localBotSeen"></span>
                         </div>
                     </div>
 
@@ -275,6 +321,8 @@
                             <div class="custom-caption-tabs">
                                 <button type="button" class="caption-tab-btn active" data-target="cap-facebook">📘 فيسبوك</button>
                                 <button type="button" class="caption-tab-btn" data-target="cap-instagram">📸 انستجرام</button>
+                                <button type="button" class="caption-tab-btn owner-only-platform" data-target="cap-twitter" style="display: none;">𝕏 تويتر</button>
+                                <button type="button" class="caption-tab-btn owner-only-platform" data-target="cap-linkedin" style="display: none;">💼 لينكدإن</button>
                             </div>
 
                             <div class="caption-pane active" id="pane-cap-facebook">
@@ -291,6 +339,22 @@
                                     <span id="counterIg" class="char-counter">0 حرف</span>
                                 </div>
                                 <textarea id="customIg" rows="4" placeholder="اكتب كابشن انستجرام والهاشتاجات #marketing..."></textarea>
+                            </div>
+
+                            <div class="caption-pane" id="pane-cap-twitter" style="display: none;">
+                                <div class="label-with-counter">
+                                    <span class="format-hint">نص خاص بـ X (بحد أقصى 280):</span>
+                                    <span id="counterTw" class="char-counter">0 حرف</span>
+                                </div>
+                                <textarea id="customTw" rows="4" placeholder="اكتب نصًا قصيرًا لـ X..."></textarea>
+                            </div>
+
+                            <div class="caption-pane" id="pane-cap-linkedin" style="display: none;">
+                                <div class="label-with-counter">
+                                    <span class="format-hint">نص خاص بلينكدإن:</span>
+                                    <span id="counterLi" class="char-counter">0 حرف</span>
+                                </div>
+                                <textarea id="customLi" rows="4" placeholder="اكتب نص لينكدإن..."></textarea>
                             </div>
                         </div>
                     </div>
@@ -2336,6 +2400,28 @@ https://www.facebook.com/.../posts/..." required></textarea>
                                 </label>
                             </div>
                         </div>
+
+                        <div class="edit-platform-card owner-only-platform" id="editCardTwitter" style="display: none;">
+                            <label class="edit-platform-header" for="editPlatTwitter">
+                                <input type="checkbox" id="editPlatTwitter" value="twitter">
+                                <div class="edit-platform-brand twitter">
+                                    <span class="icon">𝕏</span>
+                                    <span class="name">X (تويتر)</span>
+                                    <span class="check-mark">✓</span>
+                                </div>
+                            </label>
+                        </div>
+
+                        <div class="edit-platform-card owner-only-platform" id="editCardLinkedin" style="display: none;">
+                            <label class="edit-platform-header" for="editPlatLinkedin">
+                                <input type="checkbox" id="editPlatLinkedin" value="linkedin">
+                                <div class="edit-platform-brand linkedin">
+                                    <span class="icon">💼</span>
+                                    <span class="name">LinkedIn</span>
+                                    <span class="check-mark">✓</span>
+                                </div>
+                            </label>
+                        </div>
                     </div>
                 </div>
 
@@ -2567,6 +2653,6 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="app.js?v=v_1798153246633"></script>
+    <script src="app.js?v=v_1798301901"></script>
 </body>
 </html>

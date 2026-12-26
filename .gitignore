@@ -20,3 +20,5 @@ group_rotation_state.json
 page_watch_state.json
 group_rotation_state_*.json
 share_history_*.json
+social_config.json
+local_social_state.json

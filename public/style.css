@@ -8569,3 +8569,16 @@ textarea:focus {
 .chatbot-options button, .chatbot-send { border: 1px solid var(--accent); background: transparent; color: var(--text-primary); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; }
 .chatbot-try { display: flex; gap: 8px; }
 .chatbot-try .settings-input { min-width: 0; }
+
+/* X ولينكدإن في نافذة التعديل */
+.edit-platform-header input:checked + .edit-platform-brand.twitter,
+.edit-platform-header input:checked + .edit-platform-brand.linkedin {
+    background: rgba(10, 102, 194, 0.15);
+    border-color: var(--li-color);
+    color: #fff;
+}
+
+.local-accounts { display: flex; flex-direction: column; gap: 10px; }
+.local-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; }
+.local-account-row .local-account-status { flex: 1 1 160px; font-size: 13px; color: var(--text-secondary); }
+.local-account-row input { flex: 1 1 100%; }

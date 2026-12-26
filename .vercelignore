@@ -14,3 +14,5 @@ scheduled_posts.json
 auto_reply_config.json
 auto_reply_activity.json
 bot.lock
+social_config.json
+local_social_state.json

@@ -7,6 +7,103 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 let supabaseClient = null;
 let currentAuthUser = null;
 
+// X ولينكدإن: خاصان بصاحب المنصة، والسيرفر يتحقق من جلسة الدخول قبل قبولهما
+const OWNER_EMAIL = 'raslan.meet@gmail.com';
+const LOCAL_PLATFORM_LABELS = { twitter: '𝕏 تويتر', linkedin: '💼 لينكدإن' };
+const isOwnerUser = () => currentAuthUser?.email === OWNER_EMAIL;
+
+function applyOwnerPlatforms() {
+    const show = isOwnerUser();
+    document.querySelectorAll('.owner-only-platform').forEach(el => { el.style.display = show ? '' : 'none'; });
+    if (!show) {
+        ['plat-twitter', 'plat-linkedin'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.checked = false;
+        });
+    }
+}
+
+async function authHeaders() {
+    try {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        return session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+const LOCAL_ACCOUNT_STATUS = {
+    connected: '✅ متصل',
+    connecting: '⏳ سجّل دخولك في نافذة Chrome على جهازك، ثم اقفلها',
+    blocked: '🔐 يحتاج تحققًا على جهازك',
+    error: '❌ لم يكتمل الربط',
+    off: 'غير متصل'
+};
+
+function renderLocalAccounts(data) {
+    document.querySelectorAll('[data-local-platform]').forEach(row => {
+        const plat = row.dataset.localPlatform;
+        const acc = data.accounts[plat] || {};
+        row.querySelector('.local-account-status').textContent = [LOCAL_ACCOUNT_STATUS[acc.status] || LOCAL_ACCOUNT_STATUS.off, acc.name, acc.error].filter(Boolean).join(' — ');
+    });
+    const li = data.requests.linkedin || {};
+    const url = document.getElementById('liCompanyUrl');
+    const name = document.getElementById('liPageName');
+    if (!url.value && li.companyUrl) url.value = li.companyUrl;
+    if (!name.value && li.pageName) name.value = li.pageName;
+    const online = data.seenAt && Date.now() - new Date(data.seenAt) < 12 * 60 * 1000;
+    document.getElementById('localBotSeen').textContent = online ? '🟢 البوت على جهازك يعمل' : '🔴 البوت على جهازك غير متصل الآن';
+}
+
+async function localAccountsRequest(body) {
+    const res = await fetch('/api/local-social', {
+        method: body ? 'POST' : 'GET',
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(await authHeaders()) },
+        body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.message);
+    renderLocalAccounts(data);
+}
+
+let localAccountsTimer = null;
+function watchLocalAccounts() {
+    if (localAccountsTimer || !isOwnerUser()) return;
+    const refresh = () => { if (!document.hidden && isOwnerUser()) localAccountsRequest().catch(() => {}); };
+    refresh();
+    localAccountsTimer = setInterval(refresh, 30000);
+}
+
+document.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-local-action]');
+    if (!btn) return;
+    const platform = btn.closest('[data-local-platform]').dataset.localPlatform;
+    btn.disabled = true;
+    try {
+        await localAccountsRequest({
+            platform,
+            action: btn.dataset.localAction,
+            companyUrl: document.getElementById('liCompanyUrl').value.trim(),
+            pageName: document.getElementById('liPageName').value.trim()
+        });
+        showAlert(btn.dataset.localAction === 'connect'
+            ? '🔑 خلال دقيقة ستفتح نافذة Chrome على جهازك. سجّل دخولك ثم اقفلها، وستُحفظ الجلسة.'
+            : 'سيتوقف النشر على هذه المنصة خلال دقيقة.', 'success');
+    } catch (err) {
+        showAlert(escapeHtml(err.message), 'error');
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+function localPlatformStatus(post, plat) {
+    const r = (post.localResults || {})[plat];
+    if (r?.status === 'published') return '✅ تم النشر';
+    if (r?.status === 'needs_review') return '⚠️ راجعه بنفسك';
+    if (r?.status === 'failed' || r?.status === 'expired') return '❌ لم يُنشر';
+    return post.status === 'PUBLISHED' ? '💻 في انتظار جهازك' : '⏳ مجدول';
+}
+
 if (window.supabase) {
     try {
         supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -265,6 +362,10 @@ const customCaptionsContainer = document.getElementById('customCaptionsContainer
 const captionTabButtons = document.querySelectorAll('.caption-tab-btn');
 const customFb = document.getElementById('customFb');
 const customIg = document.getElementById('customIg');
+const customTw = document.getElementById('customTw');
+const customLi = document.getElementById('customLi');
+const counterTw = document.getElementById('counterTw');
+const counterLi = document.getElementById('counterLi');
 const counterFb = document.getElementById('counterFb');
 const counterIg = document.getElementById('counterIg');
 
@@ -320,6 +421,8 @@ toggleCustomCaptions.addEventListener('change', () => {
         const currentVal = postContent.value.trim();
         if (!customFb.value && currentVal) customFb.value = currentVal;
         if (!customIg.value && currentVal) customIg.value = currentVal;
+        if (customTw && !customTw.value && currentVal) customTw.value = currentVal;
+        if (customLi && !customLi.value && currentVal) customLi.value = currentVal;
 
         updateCustomCounters();
     } else {
@@ -588,9 +691,11 @@ captionTabButtons.forEach(btn => {
 function updateCustomCounters() {
     if (counterFb && customFb) counterFb.textContent = `${customFb.value.length} حرف`;
     if (counterIg && customIg) counterIg.textContent = `${customIg.value.length} حرف`;
+    if (counterTw && customTw) counterTw.textContent = `${customTw.value.length} / 280`;
+    if (counterLi && customLi) counterLi.textContent = `${customLi.value.length} حرف`;
 }
 
-[customFb, customIg].filter(Boolean).forEach(textarea => {
+[customFb, customIg, customTw, customLi].filter(Boolean).forEach(textarea => {
     textarea.addEventListener('input', () => {
         updateCustomCounters();
         updateMockupText();
@@ -934,7 +1039,8 @@ postForm.addEventListener('submit', async (e) => {
     // الكابشن المخصص لكل منصة
     const customCaptions = isCustom ? {
         facebook: customFb.value.trim(),
-        instagram: customIg.value.trim()
+        instagram: customIg.value.trim(),
+        ...(isOwnerUser() ? { twitter: customTw.value.trim(), linkedin: customLi.value.trim() } : {})
     } : null;
 
     const selectedRatio = document.querySelector('input[name="aspectRatio"]:checked')?.value || 'auto';
@@ -1034,6 +1140,7 @@ postForm.addEventListener('submit', async (e) => {
     try {
         const response = await fetch('/api/publish', {
             method: 'POST',
+            headers: await authHeaders(),
             body: formData
         });
 
@@ -1069,6 +1176,10 @@ postForm.addEventListener('submit', async (e) => {
                             details.push(`📸 <strong>انستجرام:</strong> ${result.results.instagram.message || result.results.instagram.error}`);
                         }
                     }
+
+                    Object.keys(LOCAL_PLATFORM_LABELS).forEach(p => {
+                        if (result.results[p]) details.push(`<strong>${LOCAL_PLATFORM_LABELS[p]}:</strong> في انتظار النشر من جهازك، وسيصلك إشعار على تيليجرام.`);
+                    });
 
                     // تنبيهات التعليقات التلقائية
                     if (result.results.facebook?.comments && Array.isArray(result.results.facebook.comments)) {
@@ -1210,7 +1321,7 @@ async function loadScheduledPosts() {
                             placementText = (hasFeed && hasStory) ? ' (بوست + ستوري)' : (hasStory ? ' (ستوري 📸)' : '');
                             return `<span class="platform-mini-badge instagram">📸 انستجرام${placementText}</span>`;
                         }
-                        return `<span class="platform-mini-badge">${p}</span>`;
+                        return `<span class="platform-mini-badge">${LOCAL_PLATFORM_LABELS[p] || escapeHtml(p)}</span>`;
                     }).join(' ');
 
                     let recurringBadge = '';
@@ -1644,7 +1755,7 @@ function renderMetaPlanner() {
 
                     const isFb = (post.platforms || []).includes('facebook');
                     const isIg = (post.platforms || []).includes('instagram');
-                    const platformsHtml = `${isFb ? '📘' : ''} ${isIg ? '📸' : ''}`;
+                    const platformsHtml = `${isFb ? '📘' : ''} ${isIg ? '📸' : ''} ${(post.platforms || []).includes('twitter') ? '𝕏' : ''} ${(post.platforms || []).includes('linkedin') ? '💼' : ''}`;
                     const isPublished = post.status === 'PUBLISHED';
 
                     const chip = document.createElement('div');
@@ -1785,7 +1896,8 @@ function openPostPreviewModal(post) {
         const hasIgStory = igPlacements.includes('story');
 
         let platformsCardsHtml = '';
-        if (!isFb && !isIg) {
+        const localPlats = (post.platforms || []).filter(p => LOCAL_PLATFORM_LABELS[p]);
+        if (!isFb && !isIg && localPlats.length === 0) {
             platformsCardsHtml = `
                 <div class="preview-platform-card">
                     <span class="preview-pill-tag none">⚠️ لم يتم تحديد منصة</span>
@@ -1817,6 +1929,19 @@ function openPostPreviewModal(post) {
                 `;
             }
         }
+
+        localPlats.forEach(p => {
+            const url = (post.localResults || {})[p]?.url;
+            platformsCardsHtml += `
+                <div class="preview-platform-card">
+                    <span class="platform-badge-title">${LOCAL_PLATFORM_LABELS[p]}:</span>
+                    <div class="preview-tags-list">
+                        <span class="preview-pill-tag feed">${localPlatformStatus(post, p)}</span>
+                        ${/^https:\/\//.test(url || '') ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">فتح المنشور</a>` : ''}
+                    </div>
+                </div>
+            `;
+        });
 
         let mediaHtml = '';
         if (post.mediaUrl) {
@@ -2069,6 +2194,19 @@ function openEditPostModal(post) {
             if (editIgStory) editIgStory.closest('.edit-placement-pill')?.classList.toggle('active-story', editIgStory.checked);
         }
 
+        [['editPlatTwitter', 'editCardTwitter', 'twitter'], ['editPlatLinkedin', 'editCardLinkedin', 'linkedin']].forEach(([inputId, cardId, plat]) => {
+            const input = document.getElementById(inputId);
+            const card = document.getElementById(cardId);
+            if (!input || !card) return;
+            const paint = () => {
+                card.classList.toggle('active', input.checked);
+                card.classList.toggle('inactive', !input.checked);
+            };
+            input.checked = postPlats.includes(plat);
+            input.onchange = paint;
+            paint();
+        });
+
         updateEditPlatVisuals();
 
         if (editPlatFb) {
@@ -2169,6 +2307,8 @@ if (btnSaveEditedPost) {
 
             if (editPlatFb && editPlatFb.checked) newPlatforms.push('facebook');
             if (editPlatIg && editPlatIg.checked) newPlatforms.push('instagram');
+            if (document.getElementById('editPlatTwitter')?.checked) newPlatforms.push('twitter');
+            if (document.getElementById('editPlatLinkedin')?.checked) newPlatforms.push('linkedin');
 
             newFbPlacements = [];
             if (editFbFeed && editFbFeed.checked) newFbPlacements.push('feed');
@@ -2214,7 +2354,7 @@ if (btnSaveEditedPost) {
 
             const res = await fetch(`/api/scheduled/${id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
@@ -4164,6 +4304,8 @@ async function initSupabaseAuth() {
 
         if (user) {
             currentAuthUser = user;
+            applyOwnerPlatforms();
+            watchLocalAccounts();
 
             // إزالة أي مفتاح عام قديم كان مشتركاً بين الحسابات
             localStorage.removeItem('socialflow_user_config');
@@ -5949,7 +6091,7 @@ if (btnConfirmRepeatOnGridEl) {
         try {
             const res = await fetch('/api/scheduled/repeat', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
                 body: JSON.stringify({
                     postId: activeRepeatPost.id,
                     daysCount,

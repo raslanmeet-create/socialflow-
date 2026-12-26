@@ -22,6 +22,17 @@ console.warn = (...args) => {
     try { logStream.write(`[${new Date().toLocaleTimeString('ar-EG')}] ` + args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n'); } catch (e) {}
 };
 
+const localSocial = createSocialWorker();
+function createSocialWorker() {
+    const supabase = getSupabaseForBot();
+    if (!supabase) return null;
+    return require('./local_social_worker').createWorker({
+        supabase,
+        secret: process.env.SUPABASE_SERVICE_ROLE_KEY,
+        notify: text => sendTelegramAlert(text, { owner: true })
+    });
+}
+
 const POSTS_FILE = path.join(__dirname, 'scheduled_posts.json');
 const LOCK_FILE = path.join(__dirname, 'bot.lock');
 const CHECK_INTERVAL_MS = 30000; // فحص ومزامنة كل 30 ثانية
@@ -192,7 +203,9 @@ async function pollTelegramCommands() {
                 const text = msg.text.trim();
                 console.log(`📩 رسالة جديدة على تيليجرام: "${text}" من ${msg.from?.first_name || 'مستخدم'}`);
 
-                if (text === '/status' || text.includes('شغال') || text.includes('حالة') || text === 'status' || text === 'ازيك' || text === '/start' || text === '/help') {
+                if (/^(تم الحل|تم التحقق|\/solved)$/.test(text)) {
+                    if (localSocial) localSocial.solved().catch(e => console.error('Local social:', e.message));
+                } else if (text === '/status' || text.includes('شغال') || text.includes('حالة') || text === 'status' || text === 'ازيك' || text === '/start' || text === '/help') {
                     const runningStatus = isProcessing 
                         ? `⏳ <b>جاري النشر في المجموعات حالياً!</b>` 
                         : `🟢 في وضع المراقبة التلقائية لأي منشور جديد`;
@@ -666,6 +679,8 @@ async function checkAndSharePendingPosts() {
         // البحث عن أي منشور جديد منشور رسمياً على صفحة من الصفحات المختارة ولم يُشارك بعد
         const targetPost = posts.find(p => {
             if (p.status !== 'PUBLISHED') return false;
+            // منشور X أو لينكدإن أو انستجرام فقط: لا يوجد بوست فيسبوك يُشارك في الجروبات
+            if (Array.isArray(p.platforms) && p.platforms.length > 0 && !p.platforms.includes('facebook')) return false;
             if (!enabledPageIds.has(String(p.pageId || ''))) return false;
             const postTime = new Date(p.publishedAt || p.createdAt || 0).getTime();
             const isRecent = (now - postTime) < MAX_POST_AGE_MS;
@@ -798,6 +813,8 @@ notifyStartup().then(() => {
 setInterval(checkAndSharePendingPosts, CHECK_INTERVAL_MS);
 setInterval(triggerCloudScheduler, CRON_INTERVAL_MS);
 setInterval(pollTelegramCommands, 6000);
+// X ولينكدإن: طابور مستقل بمتصفح مستقل، فلا يتعطل بسبب مشاركة الجروبات
+if (localSocial) setInterval(() => localSocial.tick(), 60000);
 
 // تشغيل دورة الفحص الأولى فوراً
 checkAndSharePendingPosts();

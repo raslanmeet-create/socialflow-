@@ -98,13 +98,15 @@ function abortCurrentSharing() {
 // تيليجرام الصفحة الحالية (لو الصفحة ليها تيليجرام خاص بيها من الموقع)، وإلا تيليجرام الحساب/الجهاز
 let activeTelegram = null;
 
-async function sendTelegramAlert(text) {
-    if (activeTelegram && activeTelegram.disabled) {
+async function sendTelegramAlert(text, { owner = false } = {}) {
+    // owner: إشعارات X ولينكدإن تروح لصاحب الجهاز دائمًا، مهما كانت الصفحة النشطة في الجروبات
+    const telegram = owner ? null : activeTelegram;
+    if (telegram && telegram.disabled) {
         console.log('[Telegram] الصفحة دي مالهاش تيليجرام، الإشعار ماتبعتش.');
         return false;
     }
-    const BOT_TOKEN = (activeTelegram && activeTelegram.botToken) || BOT_TOKEN_DEFAULT;
-    const CHAT_ID = (activeTelegram && activeTelegram.chatId) || CHAT_ID_DEFAULT;
+    const BOT_TOKEN = (telegram && telegram.botToken) || BOT_TOKEN_DEFAULT;
+    const CHAT_ID = (telegram && telegram.chatId) || CHAT_ID_DEFAULT;
     if (!BOT_TOKEN || !CHAT_ID) {
         console.log('[Telegram Alert Skipped]: لم يتم ضبط توكن البوت أو معرف الدردشة في إعدادات العميل.');
         return false;

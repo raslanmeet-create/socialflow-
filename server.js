@@ -9,6 +9,7 @@ const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
 const { detectGender } = require('./gender_detector');
 const { createChatbot } = require('./chatbot');
+const localSocial = require('./local_social_auth');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -25,6 +26,52 @@ if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
 }
 
 
+
+// X ولينكدإن ينشران من جهاز صاحب الموقع بحساباته، فلا يُقبل لهما إلا جلسة دخول موثقة لصاحب الموقع
+async function isOwnerRequest(req) {
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token || !supabaseAdmin) return false;
+    try {
+        const { data, error } = await supabaseAdmin.auth.getUser(token);
+        return !error && data?.user?.email === localSocial.OWNER_EMAIL;
+    } catch (e) {
+        return false;
+    }
+}
+const LOCAL_FORBIDDEN = 'النشر على X ولينكدإن متاح لصاحب المنصة فقط. لو أنت صاحبها، سجّل الدخول من جديد.';
+
+// ربط حسابات X ولينكدإن: الموقع يسجل الطلب، والبوت على الجهاز يفتح نافذة الدخول ويرفع الحالة
+app.all('/api/local-social', async (req, res) => {
+    if (!(await isOwnerRequest(req))) return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
+    try {
+        const { data: row, error } = await supabaseAdmin.from('user_profiles').select('id, auto_reply_config').eq('email', localSocial.OWNER_EMAIL).single();
+        if (error) throw error;
+        const cfg = row.auto_reply_config || {};
+        const local = cfg.local_social || {};
+        if (req.method === 'POST') {
+            const { platform, action } = req.body || {};
+            if (!localSocial.LOCAL_PLATFORMS.includes(platform) || !['connect', 'off'].includes(action)) {
+                return res.status(400).json({ success: false, message: 'طلب غير صحيح.' });
+            }
+            const request = { action, at: new Date().toISOString() };
+            if (platform === 'linkedin' && action === 'connect') {
+                const slug = String(req.body.companyUrl || '').match(/linkedin\.com\/company\/([^/?#\s]+)/);
+                request.pageName = String(req.body.pageName || '').trim().slice(0, 200);
+                if (!slug || !request.pageName) {
+                    return res.status(400).json({ success: false, message: 'اكتب رابط صفحة الشركة (linkedin.com/company/...) واسمها كما يظهر على لينكدإن.' });
+                }
+                request.companyUrl = 'https://www.linkedin.com/company/' + slug[1];
+            }
+            local.requests = { ...local.requests, [platform]: request };
+            const { error: saveError } = await supabaseAdmin.from('user_profiles').update({ auto_reply_config: { ...cfg, local_social: local } }).eq('id', row.id);
+            if (saveError) throw saveError;
+        }
+        res.json({ success: true, accounts: local.accounts || {}, requests: local.requests || {}, seenAt: local.seenAt || null });
+    } catch (e) {
+        console.error('local-social:', e.message);
+        res.status(500).json({ success: false, message: 'تعذر الوصول لبيانات الربط.' });
+    }
+});
 
 // إعداد Cloudinary السحابي
 cloudinary.config({
@@ -4417,6 +4464,10 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         }
 
         const parsedPlatforms = JSON.parse(platforms || '[]');
+        const hasLocalPlatforms = localSocial.localPlatformsOf(parsedPlatforms).length > 0;
+        if (hasLocalPlatforms && !(await isOwnerRequest(req))) {
+            return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
+        }
         let parsedCustomCaptions = null;
         try {
             if (customCaptions) parsedCustomCaptions = JSON.parse(customCaptions);
@@ -4441,6 +4492,16 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             }
         }
         if (!Array.isArray(parsedIgPlacements) || parsedIgPlacements.length === 0) parsedIgPlacements = ['feed'];
+
+        if (hasLocalPlatforms) {
+            const localError = localSocial.validateLocalPost({
+                platforms: parsedPlatforms,
+                content,
+                customCaptions: parsedCustomCaptions,
+                mediaUrl: (req.files || []).some(f => f.fieldname === 'media') ? 'pending' : null
+            });
+            if (localError) return res.status(400).json({ success: false, message: localError });
+        }
 
         let cloudUrl = null;
         let mediaWidth = null;
@@ -4582,6 +4643,8 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             createdAt: new Date().toISOString()
         };
 
+        if (hasLocalPlatforms) postData.localSignature = localSocial.signLocalPost(postData, SUPABASE_SERVICE_ROLE_KEY);
+
         // إذا كان المنشور مجدولاً:
         if (isScheduled === 'true' || isScheduled === true) {
             let normalizedTime = scheduledTime;
@@ -4710,6 +4773,22 @@ app.put('/api/scheduled/:id', async (req, res) => {
             return res.status(404).json({ success: false, message: 'المنشور غير موجود.' });
         }
 
+        let nextPlatforms = platforms;
+        if (typeof nextPlatforms === 'string') {
+            try { nextPlatforms = JSON.parse(nextPlatforms); } catch { nextPlatforms = [nextPlatforms]; }
+        }
+        const touchesLocal = localSocial.localPlatformsOf(post.platforms).length > 0 || localSocial.localPlatformsOf(nextPlatforms).length > 0;
+        if (touchesLocal) {
+            if (!(await isOwnerRequest(req))) return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
+            const localError = localSocial.validateLocalPost({
+                platforms: Array.isArray(nextPlatforms) ? nextPlatforms : post.platforms,
+                content: content !== undefined ? content : post.content,
+                customCaptions: customCaptions !== undefined ? customCaptions : post.customCaptions,
+                mediaUrl: post.mediaUrl
+            });
+            if (localError) return res.status(400).json({ success: false, message: localError });
+        }
+
         if (content !== undefined) post.content = content;
         if (customCaptions !== undefined) post.customCaptions = customCaptions;
         if (firstComment !== undefined) post.firstComment = firstComment;
@@ -4798,6 +4877,8 @@ app.put('/api/scheduled/:id', async (req, res) => {
             }
         }
 
+        if (touchesLocal) post.localSignature = localSocial.signLocalPost(post, SUPABASE_SERVICE_ROLE_KEY);
+
         await saveScheduledPosts(posts);
 
         const msg = liveUpdated 
@@ -4869,6 +4950,10 @@ app.post('/api/scheduled/repeat', async (req, res) => {
             return res.status(404).json({ success: false, message: 'المنشور المطلوب تكراره غير موجود.' });
         }
 
+        if (localSocial.localPlatformsOf(basePost.platforms).length > 0 && !(await isOwnerRequest(req))) {
+            return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
+        }
+
         const baseTimeIso = basePost.scheduledTime || basePost.publishedAt || basePost.createdAt || new Date().toISOString();
         const baseDate = new Date(baseTimeIso);
 
@@ -4918,6 +5003,7 @@ app.post('/api/scheduled/repeat', async (req, res) => {
             };
             delete clone.publishedAt;
             delete clone.publishResults;
+            delete clone.localResults;
 
             newPosts.push(clone);
             posts.push(clone);
@@ -5081,6 +5167,7 @@ app.get('/api/cron', async (req, res) => {
                             scheduledTime: nextScheduledIso,
                             publishedAt: null,
                             publishResults: null,
+                            localResults: null,
                             postUrl: null,
                             groups_auto_shared: false,
                             groups_shared_at: null,
@@ -5252,6 +5339,11 @@ async function executePublish(post) {
                 results.instagram.error = results.instagram.feed?.error || results.instagram.story?.error || 'فشل نشر محتوى انستجرام';
             }
         }
+    }
+
+    // 3. X ولينكدإن: ينشرهما البوت على جهاز صاحب الموقع (local_social_worker.js) بعد هذه الخطوة
+    for (const p of localSocial.localPlatformsOf(post.platforms)) {
+        results[p] = { success: false, queuedLocal: true };
     }
 
     // حفظ كابشن البوست في ذاكرة الكاش ليفهم الرد التلقائي سياق الكومنتات لاحقاً
@@ -5812,6 +5904,7 @@ if (!process.env.VERCEL) {
                                 scheduledTime: nextScheduledIso,
                                 publishedAt: null,
                                 publishResults: null,
+                            localResults: null,
                                 postUrl: null,
                                 groups_auto_shared: false,
                                 groups_shared_at: null,
