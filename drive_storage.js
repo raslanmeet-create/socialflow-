@@ -62,7 +62,7 @@ function createDrive({ supabase, secret, redirectUri }) {
         const payload = `${userId}.${Date.now() + 10 * 60 * 1000}.${nonce}`;
         const q = new URLSearchParams({
             client_id: (await app()).id, redirect_uri: redirectUri, response_type: 'code', scope: SCOPE,
-            access_type: 'offline', prompt: 'consent', state: `${payload}.${mac(payload)}`
+            access_type: 'offline', prompt: 'select_account consent', state: `${payload}.${mac(payload)}`
         });
         return { url: 'https://accounts.google.com/o/oauth2/v2/auth?' + q, nonce };
     }

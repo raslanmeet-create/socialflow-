@@ -77,7 +77,7 @@ async function refreshDriveStatus() {
         st = { error: 'تعذر فحص الربط الآن.' };
     }
     label.textContent = st.linked
-        ? `✅ متصل — ${st.email}${st.free === null ? '' : ` — المتاح ${(st.free / 1073741824).toFixed(1)} جيجا`}`
+        ? `✅ متصل — ${st.email}${st.free === null ? '' : ` — المتاح ${(st.free / 1073741824).toFixed(1)} جيجا${st.free < 2 * 1073741824 ? ' ⚠️ المساحة قليلة، اربط حسابًا به مساحة أكبر' : ''}`}`
         : (st.error ? '❌ ' + st.error : 'غير متصل');
     document.getElementById('btnDriveConnect').textContent = st.linked ? '🔄 تغيير حساب Drive' : '🔗 ربط Google Drive';
     document.getElementById('btnDriveDisconnect').style.display = st.linked ? '' : 'none';
@@ -1434,11 +1434,12 @@ async function loadScheduledPosts() {
 const CHATBOT_MODES = {
     draft: ['تحت التعديل - غير جاهز', 'البوت مقفول ولا يرد على أي عميل. الرد على التعليقات شغال زي ما هو.'],
     test: ['وضع الاختبار', 'البوت يرد على حسابات الاختبار المحددة فقط.'],
-    live: ['شغال', 'البوت يرد على رسائل الصفحة.']
+    live: ['تحت التجربة', 'البوت مفعّل، وفي انتظار موافقة ميتا على مراجعة التطبيق ليرد على كل العملاء. هذه الأداة ظاهرة لك وحدك.']
 };
 const CHATBOT_CHECKS = { token: 'توكن الصفحة', tables: 'جداول قاعدة البيانات' };
 
 async function loadChatbotUI() {
+    if (!isOwnerUser()) return;
     try {
         const d = await (await fetch('/api/chatbot/status')).json();
         const [label, note] = CHATBOT_MODES[d.mode];
@@ -5554,7 +5555,7 @@ function renderSubscriptionBadgeInHeader(sub) {
     }
 
     if (sub.is_super_admin || sub.period === 'lifetime') {
-        badge.innerHTML = '👑 مدير المنصة (دائم)';
+        badge.innerHTML = sub.is_super_admin ? '👑 مدير المنصة (دائم)' : '⭐ اشتراك دائم';
         badge.style.borderColor = 'rgba(245, 158, 11, 0.4)';
         badge.style.color = '#fbbf24';
     } else {
