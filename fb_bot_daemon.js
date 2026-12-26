@@ -495,6 +495,23 @@ async function getPageTokenForBot(pageId, userId) {
     }
 }
 
+// حالة الفيديو على فيسبوك ورقم بوسته الحقيقي: المشاركة في الجروبات تبدأ بعد ظهوره فقط
+async function getVideoInfo(post, token) {
+    const fb = post.publishResults?.facebook || {};
+    const videoId = fb.feed?.id || fb.id;
+    if (!videoId || !token) return { ready: false, reason: 'بيانات الفيديو أو الصفحة غير متاحة' };
+    try {
+        const res = await fetch(`https://graph.facebook.com/v21.0/${videoId}?fields=status,post_id`, { headers: { Authorization: 'Bearer ' + token } });
+        const d = await res.json();
+        if (d.error) return { ready: false, reason: d.error.message };
+        const ready = d.status?.video_status === 'ready' && Boolean(d.post_id);
+        const postId = String(d.post_id || '').split('_').pop();
+        return { ready, reason: d.status?.video_status || 'غير معروف', postId, ids: [postId, String(videoId)], url: `https://www.facebook.com/${post.pageId}/posts/${postId}` };
+    } catch (e) {
+        return { ready: false, reason: e.message };
+    }
+}
+
 function getGraphPostId(post) {
     const fbPostId = post.publishResults?.facebook?.feed?.post_id || post.publishResults?.facebook?.post_id || post.publishResults?.facebook?.id || post.publishResults?.facebook?.feed?.id;
     if (!fbPostId || !post.pageId) return null;
@@ -743,16 +760,29 @@ async function checkAndSharePendingPosts() {
             // 2. 📢 النشر في مجموعات فيسبوك (AI Hunter Groups)
             if (!targetPost.groups_auto_shared && isGroupSharingEnabled()) {
                 const pageCfg = enabledPages.find(pg => String(pg.id) === String(targetPost.pageId));
+                const pageToken = pageCfg ? await getPageTokenForBot(String(pageCfg.id), pageCfg.userId) : null;
+                let video = null;
+                if (String(targetPost.mediaType || '').startsWith('video')) {
+                    video = await getVideoInfo(targetPost, pageToken);
+                    if (!video.ready) {
+                        // فيسبوك ما زال يعالج الفيديو، فالبوست غير ظاهر على الصفحة بعد
+                        targetPost.groups_retry_after = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+                        fs.writeFileSync(POSTS_FILE, JSON.stringify(posts, null, 2), 'utf8');
+                        console.log(`⏳ الفيديو ${targetPost.id} لم يجهز على فيسبوك بعد (${video.reason})، سأعيد الفحص بعد دقيقتين.`);
+                        return;
+                    }
+                }
                 const result = await shareToGroups({
-                    url: postUrl,
+                    video,
+                    url: video ? video.url : postUrl,
                     content: postContent,
                     hook: postContent,
                     pageCfg,
                     exactText: Boolean(pageCfg && pageCfg.captionMode === 'exact'),
                     businessProfile: pageCfg ? pageCfg.businessProfile : null,
                     selectedGroups: pageCfg && Array.isArray(pageCfg.selectedGroups) ? pageCfg.selectedGroups : [],
-                    graphPostId: getGraphPostId(targetPost),
-                    pageToken: pageCfg ? await getPageTokenForBot(String(pageCfg.id), pageCfg.userId) : null,
+                    graphPostId: video ? `${targetPost.pageId}_${video.postId}` : getGraphPostId(targetPost),
+                    pageToken,
                     targetCount: pageCfg && pageCfg.groupsPerPost ? pageCfg.groupsPerPost : undefined
                 });
 

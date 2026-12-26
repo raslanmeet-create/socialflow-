@@ -516,7 +516,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
             await new Promise(r => setTimeout(r, 1200));
         }
 
-        const scrolledIntoView = await page.evaluate((targetUrl, postText, pageName) => {
+        const scrolledIntoView = await page.evaluate((targetUrl, postText, pageName, videoIds) => {
             const articles = Array.from(document.querySelectorAll('div[role="feed"] > div, div[role="article"]'));
             let postIdentifier = null;
             const match = (targetUrl || '').match(/posts\/([a-zA-Z0-9]+)/);
@@ -524,7 +524,12 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
 
             let matchedArt = null;
 
-            if (postIdentifier) {
+            // الفيديو يظهر كريل: نطابق رقمه أو رقم بوسته
+            if (videoIds) {
+                matchedArt = articles.find(art => Array.from(art.querySelectorAll('a')).some(a => videoIds.some(id => (a.href || '').includes(id)))) || null;
+            }
+
+            if (!matchedArt && postIdentifier) {
                 matchedArt = articles.find(art => {
                     const links = Array.from(art.querySelectorAll('a')).map(a => a.href || '');
                     return links.some(l => l.includes(postIdentifier));
@@ -539,7 +544,8 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
                 });
             }
 
-            if (!matchedArt && (targetUrl || postText)) {
+            // لا نشارك بوستًا «شبيهًا» بدل الفيديو
+            if (!matchedArt && !videoIds && (targetUrl || postText)) {
                 matchedArt = articles.find(art => {
                     const t = (art.innerText || '').trim();
                     return t.includes(pageName) && (t.includes('س') || t.includes('د') || t.includes('SocialBot'));
@@ -586,7 +592,7 @@ async function findAndClickPostShareButton(page, targetPostUrl, postText) {
                 return true;
             }
             return false;
-        }, targetPostUrl, postText, activePage.name);
+        }, targetPostUrl, postText, activePage.name, page._sfVideoIds || null);
 
         if (scrolledIntoView) {
             await new Promise(r => setTimeout(r, 450));
@@ -940,6 +946,7 @@ async function shareToGroups(post) {
     activeBrowser = browser;
 
     const page = await browser.newPage();
+    page._sfVideoIds = post.video ? post.video.ids : null;
     await page.setViewport({ width: 1440, height: 950 });
     await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0');
 

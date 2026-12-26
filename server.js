@@ -5590,7 +5590,9 @@ async function publishToFacebookPage(pageId, token, post, caption) {
         });
         const data = await res.json();
         if (data.error) throw new Error(data.error.message);
-        return { success: true, id: data.id };
+        // رقم الفيديو غير رقم البوست، والبوت يحتاج رقم البوست للمشاركة في الجروبات
+        const info = await fetch(`https://graph.facebook.com/v21.0/${data.id}?fields=post_id`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).catch(() => ({}));
+        return { success: true, id: data.id, ...(info.post_id ? { post_id: info.post_id } : {}) };
     } else if (post.mediaPath && post.mediaType && post.mediaType.startsWith('video/')) {
         const formData = new FormData();
         const fileBlob = await fs.openAsBlob(post.mediaPath);
