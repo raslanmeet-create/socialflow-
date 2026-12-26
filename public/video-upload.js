@@ -73,11 +73,11 @@
         const sign = await signRes.json();
         if (!sign.success) throw new Error(sign.message);
 
-        let ready = file;
+        const ready = file;
         if (file.size > sign.maxBytes) {
             const limit = Math.round(sign.maxBytes / MB);
             if (!isVideo) throw new Error(`الصورة أكبر من الحد (${limit} ميجا).`);
-            ready = await compress(file, sign.maxBytes, p => onStatus(`جاري ضغط الفيديو ${Math.round(p * 100)}%`));
+            throw new Error(`الفيديو أكبر من حد التخزين الحالي (${limit} ميجا)، ولن نضغطه حتى لا تقل جودته.`);
         }
 
         const id = 'sf-' + crypto.randomUUID();
