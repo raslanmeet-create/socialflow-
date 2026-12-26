@@ -66,6 +66,49 @@ async function localAccountsRequest(body) {
     renderLocalAccounts(data);
 }
 
+// ربط Google Drive لكل حساب: يُستخدم فقط للفيديوهات الأكبر من حد Cloudinary
+async function refreshDriveStatus() {
+    const label = document.getElementById('driveStatus');
+    if (!label) return;
+    let st = {};
+    try {
+        st = await (await fetch('/api/drive/status', { headers: await authHeaders() })).json();
+    } catch (e) {
+        st = { error: 'تعذر فحص الربط الآن.' };
+    }
+    label.textContent = st.linked
+        ? `✅ متصل — ${st.email}${st.free === null ? '' : ` — المتاح ${(st.free / 1073741824).toFixed(1)} جيجا`}`
+        : (st.error ? '❌ ' + st.error : 'غير متصل');
+    document.getElementById('btnDriveConnect').textContent = st.linked ? '🔄 تغيير حساب Drive' : '🔗 ربط Google Drive';
+    document.getElementById('btnDriveDisconnect').style.display = st.linked ? '' : 'none';
+}
+
+document.addEventListener('click', async e => {
+    const btn = e.target.closest('#btnDriveConnect, #btnDriveDisconnect');
+    if (!btn) return;
+    const connect = btn.id === 'btnDriveConnect';
+    if (!connect && !confirm('الفيديوهات الكبيرة المجدولة من Drive قد لا تُنشر بعد فصله. هل تريد الفصل؟')) return;
+    btn.disabled = true;
+    try {
+        const res = await fetch('/api/drive/' + (connect ? 'connect' : 'disconnect'), { method: 'POST', headers: await authHeaders() });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message);
+        if (connect) location.href = data.url;
+        else await refreshDriveStatus();
+    } catch (err) {
+        document.getElementById('driveStatus').textContent = '❌ ' + err.message;
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+window.addEventListener('load', () => {
+    const result = new URLSearchParams(location.search).get('drive');
+    if (!result) return;
+    history.replaceState(null, '', location.pathname);
+    showAlert(result === 'linked' ? '✅ تم ربط Google Drive. الفيديوهات الأكبر من 100 ميجا ستُرفع إليه بجودتها الأصلية.' : '❌ لم يكتمل ربط Google Drive، حاول مرة ثانية من الإعدادات.', result === 'linked' ? 'success' : 'error');
+});
+
 let localAccountsTimer = null;
 function watchLocalAccounts() {
     if (localAccountsTimer || !isOwnerUser()) return;
@@ -1143,18 +1186,16 @@ postForm.addEventListener('submit', async (e) => {
             window.addEventListener('beforeunload', keepPageOpen);
             btnSubmitText.textContent = 'جاري تجهيز الملف...';
             try {
-                const media = await window.mediaUpload.upload(mediaFile, {
-                    headers: await authHeaders(),
+                const fields = await window.mediaUpload.upload(mediaFile, {
+                    headers: authHeaders,
                     cloudinary: userConfig.cloudinary,
+                    forInstagram: selectedPlatforms.includes('instagram'),
                     onStatus: text => { btnSubmitText.textContent = text + ' — لا تغلق الصفحة'; }
                 });
-                formData.append('mediaUrl', media.url);
-                formData.append('mediaType', media.type);
-                formData.append('mediaWidth', media.width || '');
-                formData.append('mediaHeight', media.height || '');
+                Object.entries(fields).forEach(([k, v]) => formData.append(k, v));
             } catch (e) {
                 console.error(e);
-                showAlert('⚠️ ' + e.message, 'error');
+                showAlert('⚠️ ' + escapeHtml(e.message.replace(/^⚠️\s*/, '')), 'error');
                 return;
             }
         }
@@ -2505,6 +2546,7 @@ async function loadUserSettings() {
 }
 
 async function openSettingsModal() {
+    refreshDriveStatus();
     await loadUserSettings();
 
     // تعبئة الحقول الخاصة بهذا المستخدم فقط

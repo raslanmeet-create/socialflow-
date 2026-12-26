@@ -1,0 +1,193 @@
+// تخزين مؤقت للفيديوهات الكبيرة في Google Drive الخاص بكل مستخدم.
+// الصلاحية drive.file: المنصة ترى الملفات التي رفعتها هي فقط. الربط محفوظ مشفرًا في Supabase، ولا يصل للمتصفح.
+const crypto = require('crypto');
+
+const BUCKET = 'bot_sessions';
+const APP_FILE = 'drive_links/app.json';
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const TAG = 'socialflow'; // appProperties على كل ملف نرفعه
+const KEEP_MS = 48 * 60 * 60 * 1000; // البوت ينشر X ولينكدإن حتى 36 ساعة بعد الموعد
+const ID_RE = /^[\w-]{20,80}$/;
+const USER_RE = /^[0-9a-f-]{36}$/i;
+
+const publicUrl = id => `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+const idFromUrl = url => (String(url || '').match(/^https:\/\/drive\.usercontent\.google\.com\/download\?id=([\w-]{20,80})&export=download&confirm=t$/) || [])[1] || null;
+
+class DriveError extends Error {}
+
+function createDrive({ supabase, secret, redirectUri }) {
+    const key = crypto.createHash('sha256').update('socialflow-drive:' + secret).digest();
+    const files = () => supabase.storage.from(BUCKET);
+    const userFile = userId => {
+        if (!USER_RE.test(String(userId || ''))) throw new DriveError('حساب غير صالح.');
+        return `drive_links/${userId}.json`;
+    };
+
+    function seal(data) {
+        const iv = crypto.randomBytes(12);
+        const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+        const body = Buffer.concat([c.update(JSON.stringify(data), 'utf8'), c.final()]);
+        return JSON.stringify({ iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), body: body.toString('base64') });
+    }
+    function open(text) {
+        const s = JSON.parse(text);
+        const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(s.iv, 'base64'));
+        d.setAuthTag(Buffer.from(s.tag, 'base64'));
+        return JSON.parse(Buffer.concat([d.update(Buffer.from(s.body, 'base64')), d.final()]).toString('utf8'));
+    }
+    async function read(name) {
+        const { data, error } = await files().download(name);
+        return error || !data ? null : open(await data.text());
+    }
+    async function write(name, data) {
+        const { error } = await files().upload(name, Buffer.from(seal(data)), { upsert: true, contentType: 'application/json', cacheControl: '0' });
+        if (error) throw new Error(error.message);
+    }
+
+    // بيانات تطبيق Google: من البيئة، وإلا المحفوظة مشفرة في Supabase
+    let appCache = null;
+    async function app() {
+        if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) return { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET };
+        appCache = appCache || await read(APP_FILE);
+        if (!appCache) throw new DriveError('ربط Google Drive غير مجهز على السيرفر.');
+        return appCache;
+    }
+
+    const mac = text => crypto.createHmac('sha256', key).update(text).digest('hex');
+    const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+    async function authUrl(userId) {
+        userFile(userId);
+        const nonce = crypto.randomBytes(16).toString('hex');
+        const payload = `${userId}.${Date.now() + 10 * 60 * 1000}.${nonce}`;
+        const q = new URLSearchParams({
+            client_id: (await app()).id, redirect_uri: redirectUri, response_type: 'code', scope: SCOPE,
+            access_type: 'offline', prompt: 'consent', state: `${payload}.${mac(payload)}`
+        });
+        return { url: 'https://accounts.google.com/o/oauth2/v2/auth?' + q, nonce };
+    }
+
+    // nonce محفوظ في كوكي المتصفح الذي بدأ الربط، فلا يمكن ربط Drive شخص بحساب شخص آخر
+    function userFromState(state, nonce) {
+        const [userId, exp, n, sig] = String(state || '').split('.');
+        const payload = `${userId}.${exp}.${n}`;
+        if (!sig || !same(sig, mac(payload)) || Number(exp) < Date.now() || !nonce || !same(n, String(nonce))) return null;
+        return userId;
+    }
+
+    async function token(params) {
+        const a = await app();
+        const res = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST', body: new URLSearchParams({ client_id: a.id, client_secret: a.secret, ...params })
+        });
+        const data = await res.json();
+        if (!data.access_token) throw Object.assign(new DriveError('انتهى ربط Google Drive، اربطه من جديد من الإعدادات.'), { code: data.error });
+        return data;
+    }
+
+    async function link(userId, code) {
+        const t = await token({ code, grant_type: 'authorization_code', redirect_uri: redirectUri });
+        if (!t.refresh_token || !String(t.scope || '').split(' ').includes(SCOPE)) throw new DriveError('لم تُمنح صلاحية Google Drive، أعد الربط ووافق عليها.');
+        await write(userFile(userId), { refresh_token: t.refresh_token, linkedAt: new Date().toISOString() });
+    }
+
+    const tokens = new Map();
+    async function access(userId) {
+        const hit = tokens.get(userId);
+        if (hit && hit.until > Date.now()) return hit.token;
+        const saved = await read(userFile(userId));
+        if (!saved) return null;
+        const t = await token({ refresh_token: saved.refresh_token, grant_type: 'refresh_token' });
+        tokens.set(userId, { token: t.access_token, until: Date.now() + (t.expires_in - 300) * 1000 });
+        return t.access_token;
+    }
+
+    async function api(userId, path, init = {}) {
+        const t = await access(userId);
+        if (!t) throw new DriveError('اربط Google Drive من الإعدادات أولاً.');
+        const res = await fetch('https://www.googleapis.com' + path, { ...init, headers: { Authorization: 'Bearer ' + t, ...init.headers } });
+        if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            throw Object.assign(new Error('Google Drive: ' + (body?.error?.message || res.status)), { status: res.status });
+        }
+        return res;
+    }
+    const json = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(body) });
+
+    async function status(userId) {
+        try {
+            if (!await access(userId)) return { linked: false };
+            const { user, storageQuota: q } = await (await api(userId, '/drive/v3/about?fields=user(emailAddress),storageQuota')).json();
+            return { linked: true, email: user.emailAddress, free: q.limit ? Number(q.limit) - Number(q.usage) : null };
+        } catch (e) {
+            return { linked: false, error: e instanceof DriveError ? e.message : 'تعذر الوصول إلى Google Drive الآن.' };
+        }
+    }
+
+    async function unlink(userId) {
+        const saved = await read(userFile(userId));
+        tokens.delete(userId);
+        if (saved) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: saved.refresh_token }) }).catch(() => {});
+        const { error } = await files().remove([userFile(userId)]);
+        if (error) throw new Error(error.message);
+    }
+
+    async function folder(userId) {
+        const q = encodeURIComponent(`mimeType='application/vnd.google-apps.folder' and trashed=false and appProperties has { key='${TAG}' and value='folder' }`);
+        const { files: found } = await (await api(userId, `/drive/v3/files?q=${q}&fields=files(id)&pageSize=1`)).json();
+        if (found[0]) return found[0].id;
+        const made = await api(userId, '/drive/v3/files?fields=id', json({ name: 'SocialFlow - فيديوهات مجدولة', mimeType: 'application/vnd.google-apps.folder', appProperties: { [TAG]: 'folder' } }));
+        return (await made.json()).id;
+    }
+
+    // جلسة رفع يكملها المتصفح مباشرة مع Google على أجزاء
+    async function uploadSession(userId, { name, type, size, origin }) {
+        const res = await api(userId, '/upload/drive/v3/files?uploadType=resumable&fields=id', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type, 'X-Upload-Content-Length': String(size), Origin: origin },
+            body: JSON.stringify({ name, parents: [await folder(userId)], appProperties: { [TAG]: 'media' } })
+        });
+        return res.headers.get('location');
+    }
+
+    // يتأكد أن الملف من رفع المنصة في حساب هذا المستخدم، ويفتحه بالرابط ليسحبه فيسبوك وإنستجرام
+    async function publish(userId, id) {
+        if (!ID_RE.test(String(id))) throw new DriveError('ملف الفيديو غير صالح، ارفعه من جديد.');
+        const f = await (await api(userId, `/drive/v3/files/${id}?fields=id,mimeType,appProperties,trashed`)).json();
+        if (f.appProperties?.[TAG] !== 'media' || f.trashed || !String(f.mimeType).startsWith('video/')) throw new DriveError('ملف الفيديو غير صالح، ارفعه من جديد.');
+        await api(userId, `/drive/v3/files/${id}/permissions`, json({ role: 'reader', type: 'anyone' }));
+        return { url: publicUrl(id), type: f.mimeType };
+    }
+
+    // حذف نهائي لملفات المنصة التي نُشرت أو حُذف منشورها. rows = كل المنشورات (status, publish_time, urls)
+    async function cleanup(rows, now = Date.now()) {
+        const { data: links, error } = await files().list('drive_links', { limit: 1000 });
+        if (error) throw new Error(error.message);
+        const needed = new Set();
+        for (const r of rows) {
+            const waiting = ['PENDING', 'PROCESSING'].includes(r.status) || now - Date.parse(r.publish_time) < KEEP_MS;
+            if (waiting) r.urls.forEach(u => { const id = idFromUrl(u); if (id) needed.add(id); });
+        }
+        let deleted = 0;
+        for (const l of links) {
+            const userId = l.name.replace(/\.json$/, '');
+            if (!USER_RE.test(userId)) continue;
+            try {
+                const q = encodeURIComponent(`appProperties has { key='${TAG}' and value='media' } and createdTime < '${new Date(now - KEEP_MS).toISOString()}'`);
+                const { files: old } = await (await api(userId, `/drive/v3/files?q=${q}&fields=files(id)&pageSize=200`)).json();
+                for (const f of old) {
+                    if (needed.has(f.id)) continue;
+                    await api(userId, '/drive/v3/files/' + f.id, { method: 'DELETE' });
+                    deleted++;
+                }
+            } catch (e) {
+                console.warn('[Drive Cleanup]', e.message);
+            }
+        }
+        return deleted;
+    }
+
+    return { authUrl, userFromState, link, unlink, status, uploadSession, publish, cleanup, saveApp: a => write(APP_FILE, a), _seal: seal, _open: open };
+}
+
+module.exports = { createDrive, DriveError, publicUrl, idFromUrl };

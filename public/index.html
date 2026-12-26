@@ -448,7 +448,7 @@
                             <div class="dropzone-prompt" id="dropzonePrompt">
                                 <div class="upload-icon">📁</div>
                                 <p><strong>اضغط هنا لاختيار ملف</strong> أو اسحبه وأفلته هنا</p>
-                                <span class="format-hint">يدعم: صور (JPG, PNG) أو فيديو (MP4 أو MOV حتى 100MB بجودته الأصلية)</span>
+                                <span class="format-hint">يدعم: صور (JPG, PNG) أو فيديو (MP4 أو MOV بجودته الأصلية)</span>
                             </div>
                             
                             <!-- حاوية المعاينة داخل الدروب زون -->
@@ -2111,6 +2111,20 @@ https://www.facebook.com/.../posts/..." required></textarea>
                     </details>
                 </div>
 
+                <!-- 2.5 Google Drive للفيديوهات الكبيرة -->
+                <div class="settings-card">
+                    <div class="settings-card-header">
+                        <h4>📁 Google Drive للفيديوهات الكبيرة</h4>
+                        <span class="badge-tag">أكبر من 100 ميجا</span>
+                    </div>
+                    <p class="settings-hint">الفيديو الأكبر من 100 ميجا يُحفظ في Drive الخاص بك بجودته الأصلية حتى موعد نشره، ثم يُحذف تلقائيًا بعد يومين من النشر. المنصة ترى الملفات التي ترفعها هي فقط، والفيديو المجدول يكون متاحًا لمن معه رابطه حتى تسحبه منصات النشر.</p>
+                    <div class="cloudinary-test-row">
+                        <button type="button" class="btn-test-cloud" id="btnDriveConnect">🔗 ربط Google Drive</button>
+                        <button type="button" class="btn-test-cloud" id="btnDriveDisconnect" style="display: none;">فصل</button>
+                        <span id="driveStatus" class="cloud-status-msg">جاري الفحص...</span>
+                    </div>
+                </div>
+
                 <!-- 3. قسم ربط الويبهوك وتطبيق Meta (Webhooks & App Config) -->
                 <div class="settings-card">
                     <div class="settings-card-header">
@@ -2653,7 +2667,7 @@ https://www.facebook.com/.../posts/..." required></textarea>
     </div>
 
     <script src="vendor/cropper.min.js"></script>
-    <script src="video-upload.js?v=v_1798318699"></script>
-    <script src="app.js?v=v_1798318699"></script>
+    <script src="video-upload.js?v=v_1798320676"></script>
+    <script src="app.js?v=v_1798320676"></script>
 </body>
 </html>

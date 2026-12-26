@@ -3,7 +3,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const { promisify } = require('util');
+const { idFromUrl } = require('./drive_storage');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const auth = require('./local_social_auth');
@@ -13,7 +15,7 @@ const HOUR = 3600 * 1000;
 const EXPIRE_MS = 36 * HOUR;
 const RETRY_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 5 * 1024 * 1024 * 1024; // حد لينكدإن
 const FINAL = ['published', 'failed', 'expired', 'needs_review'];
 
 const CONFIG_FILE = path.join(__dirname, 'social_config.json');
@@ -77,19 +79,37 @@ function openForUser(platform, url) {
 
 async function downloadMedia(url) {
     const u = new URL(url);
-    if (u.protocol !== 'https:' || u.hostname !== 'res.cloudinary.com') throw Object.assign(new Error('رابط الوسائط ليس من Cloudinary.'), { fatal: true });
+    const fromDrive = Boolean(idFromUrl(url));
+    if (!fromDrive && (u.protocol !== 'https:' || u.hostname !== 'res.cloudinary.com')) throw Object.assign(new Error('رابط الوسائط ليس من تخزين المنصة.'), { fatal: true });
     const res = await fetch(u, { signal: AbortSignal.timeout(25 * 60 * 1000), redirect: 'error' });
     if (!res.ok) throw new Error('تعذر تحميل الوسائط: ' + res.status);
-    if (Number(res.headers.get('content-length')) > MAX_MEDIA_BYTES) throw Object.assign(new Error('ملف الوسائط أكبر من 512 ميجا.'), { fatal: true });
+    if (fromDrive && !/^video\//.test(res.headers.get('content-type') || '')) throw new Error('Google Drive لم يرسل ملف الفيديو.');
+    if (Number(res.headers.get('content-length')) > MAX_MEDIA_BYTES) throw Object.assign(new Error('ملف الوسائط أكبر من 5 جيجا.'), { fatal: true });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'socialflow-'));
-    const file = path.join(dir, 'media' + (path.extname(u.pathname).match(/^\.\w{2,5}$/) || ['.jpg'])[0]);
+    const ext = fromDrive ? (/quicktime/.test(res.headers.get('content-type')) ? '.mov' : '.mp4') : (path.extname(u.pathname).match(/^\.\w{2,5}$/) || ['.jpg'])[0];
+    const file = path.join(dir, 'media' + ext);
     await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(file));
     return { file, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
+const execFileAsync = promisify(execFile);
+const X_SECONDS = 140;
+const X_BYTES = 512 * 1024 * 1024;
+
+// X بدون اشتراك يقبل 140 ثانية فقط: نسخة مقصوصة له وحده، بدون إعادة ضغط
+async function fitForPlatform(platform, file) {
+    if (platform !== 'twitter' || !/\.(mp4|mov)$/i.test(file)) return file;
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+    if (Number(stdout) <= X_SECONDS) return file;
+    const cut = path.join(path.dirname(file), 'x.mp4');
+    await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-i', file, '-t', String(X_SECONDS - 1), '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-movflags', '+faststart', cut]);
+    if (fs.statSync(cut).size > X_BYTES) throw Object.assign(new Error('نسخة X أكبر من 512 ميجا.'), { fatal: true });
+    return cut;
+}
+
 function createWorker({
     supabase, secret, notify,
-    list = adapters, run = withPage, openWindow = openForUser, download = downloadMedia,
+    list = adapters, run = withPage, openWindow = openForUser, download = downloadMedia, fit = fitForPlatform,
     getConfig = loadConfig, setConfig = saveConfig, stateFile = STATE_FILE, now = () => new Date(), log = console.log
 }) {
     let busy = false;
@@ -290,7 +310,7 @@ function createWorker({
                     setEntry(key, { status: 'retry', resubmitted: true });
                 }
                 if (post.mediaUrl) media = await download(post.mediaUrl);
-                await adapter.compose(page, cfg, { text, mediaPath: media && media.file });
+                await adapter.compose(page, cfg, { text, mediaPath: media && await fit(platform, media.file) });
                 // يُسجل قبل الضغط: لو انقطع الجهاز هنا، لا نعيد النشر قبل التأكد
                 setEntry(key, { status: 'submitting', submittedAt: now().toISOString() });
                 const sent = await adapter.submit(page, cfg);
@@ -371,4 +391,4 @@ function createWorker({
     };
 }
 
-module.exports = { createWorker, withPage };
+module.exports = { createWorker, withPage, downloadMedia, fitForPlatform };

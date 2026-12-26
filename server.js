@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { detectGender } = require('./gender_detector');
 const { createChatbot } = require('./chatbot');
 const localSocial = require('./local_social_auth');
+const { createDrive, DriveError, idFromUrl } = require('./drive_storage');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -38,6 +39,60 @@ async function isOwnerRequest(req) {
         return false;
     }
 }
+async function sessionUser(req) {
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token || !supabaseAdmin) return null;
+    const { data } = await supabaseAdmin.auth.getUser(token).catch(() => ({}));
+    return data?.user || null;
+}
+
+// ربط Google Drive لكل مستخدم: تخزين مؤقت للفيديوهات الأكبر من حد Cloudinary
+const drive = createDrive({ supabase: supabaseAdmin, secret: SUPABASE_SERVICE_ROLE_KEY, redirectUri: 'https://agent.raslans.net/api/drive/callback' });
+const driveMessage = e => (e instanceof DriveError ? e.message : 'تعذر الوصول إلى Google Drive، حاول مرة ثانية.');
+const LOGIN_AGAIN = 'انتهت جلسة الدخول، سجّل الدخول من جديد.';
+
+app.get('/api/drive/status', async (req, res) => {
+    const user = await sessionUser(req);
+    if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
+    res.json({ success: true, ...(await drive.status(user.id)) });
+});
+app.post('/api/drive/connect', async (req, res) => {
+    const user = await sessionUser(req);
+    if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
+    try {
+        const { url, nonce } = await drive.authUrl(user.id);
+        res.setHeader('Set-Cookie', `sf_drive=${nonce}; Path=/api/drive; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
+        res.json({ success: true, url });
+    } catch (e) {
+        console.error('drive connect:', e.message);
+        res.status(500).json({ success: false, message: driveMessage(e) });
+    }
+});
+app.get('/api/drive/callback', async (req, res) => {
+    const nonce = (String(req.headers.cookie || '').match(/(?:^|;\s*)sf_drive=([0-9a-f]+)/) || [])[1];
+    const userId = drive.userFromState(req.query.state, nonce);
+    let result = 'linked';
+    try {
+        if (!userId || !req.query.code) throw new DriveError('لم يكتمل ربط Google Drive.');
+        await drive.link(userId, String(req.query.code));
+    } catch (e) {
+        console.error('drive callback:', e.message);
+        result = 'failed';
+    }
+    res.setHeader('Set-Cookie', 'sf_drive=; Path=/api/drive; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+    res.redirect('/?drive=' + result);
+});
+app.post('/api/drive/disconnect', async (req, res) => {
+    const user = await sessionUser(req);
+    if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
+    try {
+        await drive.unlink(user.id);
+        res.json({ success: true, linked: false });
+    } catch (e) {
+        res.status(500).json({ success: false, message: driveMessage(e) });
+    }
+});
+
 const LOCAL_FORBIDDEN = 'النشر على X ولينكدإن متاح لصاحب المنصة فقط. لو أنت صاحبها، سجّل الدخول من جديد.';
 
 // ربط حسابات X ولينكدإن: الموقع يسجل الطلب، والبوت على الجهاز يفتح نافذة الدخول ويرفع الحالة
@@ -728,10 +783,24 @@ async function pingSupabaseKeepAlive() {
     };
 }
 
+// حذف فيديوهات Drive التي انتهى نشرها. لو تعذرت قراءة الجدول لا يُحذف شيء
+async function cleanDriveVideos() {
+    const since = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    const { data, error } = await supabaseAdmin.from('scheduled_posts').select('status, publish_time, media_urls, post_results')
+        .or(`status.in.(PENDING,PROCESSING),publish_time.gte.${since}`).limit(1000);
+    if (error) throw new Error(error.message);
+    if (data.length >= 1000) throw new Error('عدد المنشورات المنتظرة كبير، تم تأجيل الحذف.');
+    return drive.cleanup(data.map(r => ({
+        status: r.status, publish_time: r.publish_time,
+        urls: [...(r.media_urls || []), r.post_results?.mediaUrl, r.post_results?.instagramMediaUrl]
+    })));
+}
+
 // مسار Cron اليومي لـ Vercel وأي أداة مراقبة خارجية (Keep-Alive Endpoint)
 app.get(['/api/cron/keep-alive', '/api/keep-alive'], async (req, res) => {
     try {
         const result = await pingSupabaseKeepAlive();
+        result.driveDeleted = await cleanDriveVideos().catch(e => { console.error('[Drive Cleanup]', e.message); return 0; });
         console.log('[Supabase Keep-Alive Cron Fired]:', JSON.stringify(result));
         return res.json(result);
     } catch (err) {
@@ -4427,25 +4496,38 @@ function isOwnUploadedMedia(url, type, cloudName) {
 // توقيع رفع مباشر من المتصفح إلى Cloudinary، لأن Vercel لا يستقبل أكثر من 4.5 ميجا
 app.post('/api/media/sign', async (req, res) => {
     try {
-        const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-        const { data } = token && supabaseAdmin ? await supabaseAdmin.auth.getUser(token) : {};
-        if (!data?.user) return res.status(401).json({ success: false, message: 'انتهت جلسة الدخول، سجّل الدخول من جديد ثم ارفع الملف.' });
-        const cloud = await resolveCloudinary(req.body.userCloudinary, data.user.id);
-        if (!cloud) return res.status(400).json({ success: false, message: '⚠️ لرفع الصور والفيديوهات، أدخل بيانات حساب Cloudinary في نافذة الإعدادات أولاً.' });
+        const user = await sessionUser(req);
+        if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
         const kind = req.body.kind === 'video' ? 'video' : 'image';
-        const auth = { cloud_name: cloud.cloudName, api_key: cloud.apiKey, api_secret: cloud.apiSecret };
-        const usage = await cloudinary.api.usage(auth).catch(() => null);
-        const maxBytes = usage?.media_limits?.[`${kind}_max_size_bytes`] || (kind === 'video' ? 100 : 10) * 1024 * 1024;
+        const size = Number(req.body.size) || 0;
+        const cloud = await resolveCloudinary(req.body.userCloudinary, user.id);
+        let maxBytes = 0;
+        if (cloud) {
+            const usage = await cloudinary.api.usage({ cloud_name: cloud.cloudName, api_key: cloud.apiKey, api_secret: cloud.apiSecret }).catch(() => null);
+            maxBytes = usage?.media_limits?.[`${kind}_max_size_bytes`] || (kind === 'video' ? 100 : 10) * 1024 * 1024;
+        }
+        if (kind === 'video' && (size > maxBytes || req.body.useDrive === true)) {
+            const st = await drive.status(user.id);
+            if (!st.linked) return res.status(400).json({ success: false, message: st.error || '⚠️ الفيديو أكبر من 100 ميجا: اربط Google Drive من نافذة الإعدادات أولاً، وسيُرفع بجودته الأصلية.' });
+            if (st.free !== null && st.free < size + 50 * 1024 * 1024) {
+                return res.status(400).json({ success: false, message: `مساحة Google Drive لا تكفي: المتاح ${Math.max(0, Math.floor(st.free / 1048576))} ميجا، والفيديو ${Math.ceil(size / 1048576)} ميجا.` });
+            }
+            const type = /^video\/[\w.+-]+$/.test(req.body.type) ? req.body.type : 'video/mp4';
+            const uploadUrl = await drive.uploadSession(user.id, { name: String(req.body.name || 'video.mp4').slice(0, 150), type, size, origin: String(req.headers.origin || 'https://agent.raslans.net') });
+            return res.json({ success: true, target: 'drive', uploadUrl });
+        }
+        if (!cloud) return res.status(400).json({ success: false, message: '⚠️ لرفع الصور والفيديوهات، أدخل بيانات حساب Cloudinary في نافذة الإعدادات أولاً.' });
+        if (size > maxBytes) return res.status(400).json({ success: false, message: `الصورة أكبر من الحد (${Math.round(maxBytes / 1048576)} ميجا).` });
         const params = { folder: 'socialflow_uploads', timestamp: Math.floor(Date.now() / 1000) };
         res.json({
             success: true,
-            maxBytes,
+            target: 'cloudinary',
             uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud.cloudName)}/${kind}/upload`,
             fields: { ...params, api_key: cloud.apiKey, signature: cloudinary.utils.api_sign_request(params, cloud.apiSecret) }
         });
     } catch (e) {
         console.error('media sign:', e.message);
-        res.status(500).json({ success: false, message: 'تعذر تجهيز رفع الملف، حاول مرة ثانية.' });
+        res.status(500).json({ success: false, message: e instanceof DriveError ? e.message : 'تعذر تجهيز رفع الملف، حاول مرة ثانية.' });
     }
 });
 
@@ -4544,7 +4626,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
                 platforms: parsedPlatforms,
                 content,
                 customCaptions: parsedCustomCaptions,
-                mediaUrl: (req.body.mediaUrl || (req.files || []).some(f => f.fieldname === 'media')) ? 'pending' : null
+                mediaUrl: (req.body.mediaUrl || req.body.mediaDriveId || (req.files || []).some(f => f.fieldname === 'media')) ? 'pending' : null
             });
             if (localError) return res.status(400).json({ success: false, message: localError });
         }
@@ -4578,9 +4660,27 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         }
 
         // إذا كان هناك ملف ميديا رئيسي أو صور تعليقات، نحتاج بيانات Cloudinary الخاصة بالمستخدم
-        const directMediaUrl = mainMediaFile ? null : (req.body.mediaUrl || null);
-        const directMediaType = directMediaUrl ? String(req.body.mediaType || '') : null;
-        if (mainMediaFile || directMediaUrl || commentFiles.length > 0) {
+        let directMediaUrl = mainMediaFile ? null : (req.body.mediaUrl || null);
+        let directMediaType = directMediaUrl ? String(req.body.mediaType || '') : null;
+        let instagramMediaUrl = req.body.instagramMediaUrl || null; // نسخة أصغر لإنستجرام فقط
+        if (!mainMediaFile && (req.body.mediaDriveId || req.body.instagramDriveId)) {
+            const user = await sessionUser(req);
+            if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
+            try {
+                if (req.body.mediaDriveId) ({ url: directMediaUrl, type: directMediaType } = await drive.publish(user.id, req.body.mediaDriveId));
+                if (req.body.instagramDriveId) instagramMediaUrl = (await drive.publish(user.id, req.body.instagramDriveId)).url;
+            } catch (e) {
+                console.error('drive publish:', e.message);
+                return res.status(400).json({ success: false, message: driveMessage(e) });
+            }
+            if (directMediaUrl) {
+                cloudUrl = directMediaUrl;
+                mediaWidth = Number(req.body.mediaWidth) || null;
+                mediaHeight = Number(req.body.mediaHeight) || null;
+            }
+        }
+        const cloudinaryUrls = [directMediaUrl, instagramMediaUrl].filter(u => u && !(idFromUrl(u) && (req.body.mediaDriveId || req.body.instagramDriveId)));
+        if (mainMediaFile || cloudinaryUrls.length > 0 || commentFiles.length > 0) {
             const customCloudinary = await resolveCloudinary(userCloudinary, userId);
 
             if (!customCloudinary || !customCloudinary.cloudName || !customCloudinary.apiKey || !customCloudinary.apiSecret) {
@@ -4590,8 +4690,8 @@ app.post('/api/publish', upload.any(), async (req, res) => {
                 });
             }
 
-            if (directMediaUrl) {
-                if (!isOwnUploadedMedia(directMediaUrl, directMediaType, customCloudinary.cloudName)) {
+            if (cloudinaryUrls.length > 0) {
+                if (!cloudinaryUrls.every(u => isOwnUploadedMedia(u, u === directMediaUrl ? directMediaType : 'video/mp4', customCloudinary.cloudName))) {
                     return res.status(400).json({ success: false, message: 'رابط الوسائط غير صالح، ارفع الملف من جديد.' });
                 }
                 cloudUrl = directMediaUrl;
@@ -4659,6 +4759,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             comments: parsedComments,
             mediaPath: null,
             mediaUrl: cloudUrl,
+            instagramMediaUrl,
             mediaWidth,
             mediaHeight,
             mediaType: mainMediaFile ? mainMediaFile.mimetype : directMediaType,
@@ -4985,6 +5086,14 @@ app.post('/api/scheduled/repeat', async (req, res) => {
 
         if (localSocial.localPlatformsOf(basePost.platforms).length > 0 && !(await isOwnerRequest(req))) {
             return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
+        }
+
+        for (const id of [basePost.mediaUrl, basePost.instagramMediaUrl].map(idFromUrl).filter(Boolean)) {
+            try {
+                await drive.publish(basePost.userId, id);
+            } catch (e) {
+                return res.status(400).json({ success: false, message: 'فيديو هذا المنشور حُذف من Google Drive بعد نشره. ارفعه في منشور جديد.' });
+            }
         }
 
         const baseTimeIso = basePost.scheduledTime || basePost.publishedAt || basePost.createdAt || new Date().toISOString();
@@ -5529,7 +5638,7 @@ async function publishToInstagram(igUserId, token, post, caption, deadline) {
 
     if (isVideo) {
         containerParams.append('media_type', 'REELS');
-        containerParams.append('video_url', post.mediaUrl);
+        containerParams.append('video_url', post.instagramMediaUrl || post.mediaUrl);
     } else {
         // حماية الصورة الذكية: ضبط النسبة لتكون مقبولة 100% من انستجرام (بين 0.8 و 1.91)
         const safeImageUrl = getInstagramSafeImageUrl(post.mediaUrl, post.mediaWidth, post.mediaHeight, post.aspectRatio);
@@ -5737,7 +5846,7 @@ async function publishToInstagramStory(igUserId, token, post, deadline) {
     });
 
     if (isVideo) {
-        params.append('video_url', post.mediaUrl);
+        params.append('video_url', post.instagramMediaUrl || post.mediaUrl);
     } else {
         const safeImageUrl = getInstagramSafeImageUrl(post.mediaUrl, post.mediaWidth, post.mediaHeight, post.aspectRatio);
         params.append('image_url', safeImageUrl);
