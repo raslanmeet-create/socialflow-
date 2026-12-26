@@ -783,18 +783,18 @@ async function pingSupabaseKeepAlive() {
     };
 }
 
-// حذف فيديوهات Drive التي انتهى نشرها. لو تعذرت قراءة الجدول لا يُحذف شيء
-async function cleanDriveVideos() {
-    const since = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-    const { data, error } = await supabaseAdmin.from('scheduled_posts').select('status, publish_time, media_urls, post_results')
-        .or(`status.in.(PENDING,PROCESSING),publish_time.gte.${since}`).limit(1000);
+// المنشورات التي ملفاتها على Google Drive
+async function drivePosts() {
+    const { data, error } = await supabaseAdmin.from('scheduled_posts').select('id, status, platforms, media_urls, post_results')
+        .or('post_results->>mediaUrl.like.*drive_usercontent*,post_results->>instagramMediaUrl.like.*drive_usercontent*').limit(1000);
     if (error) throw new Error(error.message);
-    if (data.length >= 1000) throw new Error('عدد المنشورات المنتظرة كبير، تم تأجيل الحذف.');
-    return drive.cleanup(data.map(r => ({
-        status: r.status, publish_time: r.publish_time,
-        urls: [...(r.media_urls || []), r.post_results?.mediaUrl, r.post_results?.instagramMediaUrl]
-    })));
+    if (data.length >= 1000) throw new Error('عدد منشورات Drive كبير، تم تأجيل الحذف.');
+    return data.map(r => ({ ...r.post_results, id: String(r.id), status: r.status, platforms: r.platforms, mediaUrl: r.media_urls?.[0] || r.post_results.mediaUrl }));
 }
+
+// حذف نهائي من Drive بعد ساعة من نجاح كل المنصات. لو تعذرت قراءة الجدول لا يُحذف شيء
+const cleanDriveVideos = async () => drive.cleanup(await drivePosts());
+let lastDriveCleanup = 0;
 
 // مسار Cron اليومي لـ Vercel وأي أداة مراقبة خارجية (Keep-Alive Endpoint)
 app.get(['/api/cron/keep-alive', '/api/keep-alive'], async (req, res) => {
@@ -5063,7 +5063,16 @@ app.delete('/api/scheduled/:id', async (req, res) => {
                 console.warn('Error deleting post from Supabase:', supaErr.message);
             }
         }
-        await saveScheduledPosts(posts);
+        await saveScheduledPosts(posts, []);
+        const driveIds = [post?.mediaUrl, post?.instagramMediaUrl].map(idFromUrl).filter(Boolean);
+        if (driveIds.length > 0) {
+            try {
+                const used = new Set((await drivePosts()).flatMap(p => [p.mediaUrl, p.instagramMediaUrl]).map(idFromUrl));
+                await drive.remove(post.userId, driveIds.filter(x => !used.has(x)));
+            } catch (e) {
+                console.error('[Drive Remove]', e.message);
+            }
+        }
         res.json({ success: true, message: deleteFromMeta ? 'تم حذف المنشور من السجل ومن السوشيال ميديا بنجاح.' : 'تم حذف المنشور من جدول المواعيد.' });
     } catch (err) {
         res.status(500).json({ success: false, message: 'تعذر حذف المنشور.' });
@@ -5344,6 +5353,11 @@ app.get('/api/cron', async (req, res) => {
 
         if (changed.size > 0) {
             await saveScheduledPosts(posts, [...changed]);
+        }
+
+        if (Date.now() - lastDriveCleanup > 10 * 60 * 1000) {
+            lastDriveCleanup = Date.now();
+            await cleanDriveVideos().catch(e => console.error('[Drive Cleanup]', e.message));
         }
 
         res.json({ success: true, publishedCount, timestamp: now.toISOString() });

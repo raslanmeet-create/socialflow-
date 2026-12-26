@@ -1,6 +1,6 @@
 // node drive_storage_test.js — بدون اتصال بـ Google
 const assert = require('assert');
-const { createDrive, publicUrl, idFromUrl } = require('./drive_storage');
+const { createDrive, publicUrl, idFromUrl, stillNeedsFile } = require('./drive_storage');
 
 const store = new Map();
 const supabase = { storage: { from: () => ({
@@ -41,13 +41,22 @@ global.fetch = async (url, init = {}) => {
     assert.equal(idFromUrl(publicUrl(ID(1))), ID(1));
     assert.equal(idFromUrl('https://evil.com/download?id=' + ID(1) + '&export=download&confirm=t'), null);
     google.created = new Date(Date.now() - 96 * 3600e3).toISOString();
-    const old = new Date(Date.now() - 72 * 3600e3).toISOString(), fresh = new Date(Date.now() - 3600e3).toISOString();
-    await d.cleanup([
-        { status: 'PUBLISHED', publish_time: old, urls: [publicUrl(ID(1))] },   // نُشر من 3 أيام: يُحذف
-        { status: 'PENDING', publish_time: old, urls: [null, publicUrl(ID(2))] }, // منتظر
-        { status: 'PUBLISHED', publish_time: fresh, urls: [publicUrl(ID(3))] }   // نُشر الآن
-    ]);
-    assert.deepEqual(google.deleted, [ID(1), ID(4)]); // 4 حُذف منشوره
+    const ago = h => new Date(Date.now() - h * 3600e3).toISOString();
+    const post = (n, patch = {}) => ({
+        status: 'PUBLISHED', platforms: ['facebook', 'instagram', 'twitter', 'linkedin'], mediaUrl: publicUrl(ID(n)), publishedAt: ago(3),
+        publishResults: { facebook: { success: true }, instagram: { success: true } },
+        localResults: { twitter: { status: 'published', at: ago(2) }, linkedin: { status: 'published', at: ago(1.1) } }, ...patch
+    });
+    assert.equal(stillNeedsFile(post(1)), false);
+    assert.equal(stillNeedsFile(post(1, { localResults: { ...post(1).localResults, linkedin: { status: 'published', at: ago(0.5) } } })), true); // لم تمر ساعة
+    assert.equal(stillNeedsFile(post(1, { localResults: { twitter: { status: 'published', at: ago(2) } } })), true); // لينكدإن لم ينشر
+    assert.equal(stillNeedsFile(post(1, { localResults: { ...post(1).localResults, twitter: { status: 'failed', at: ago(9) } } })), true);
+    assert.equal(stillNeedsFile(post(1, { publishResults: { facebook: { success: true }, instagram: { success: false } } })), true);
+    assert.equal(stillNeedsFile(post(1, { publishResults: { facebook: { success: true, feed: { success: true }, story: { success: false } }, instagram: { success: true } } })), true);
+    assert.equal(stillNeedsFile(post(1, { platforms: ['facebook'], publishedAt: null })), true);
+    for (const status of ['PENDING', 'PROCESSING', 'FAILED']) assert.equal(stillNeedsFile(post(1, { status })), true);
+    await d.cleanup([post(1), post(2, { status: 'PENDING' }), post(3), post(3, { status: 'PENDING' })]); // 3 له نسخة مكررة منتظرة، و4 بلا منشور
+    assert.deepEqual(google.deleted, [ID(1), ID(4)]);
     // تغيير الحساب: الجديد يعمل فورًا، والقديم يبقى فقط حتى تُحذف ملفاته
     const saved = () => d._open(store.get(`drive_links/${U}.json`));
     assert.equal((await d.status(U)).email, 'a@x');
@@ -56,7 +65,7 @@ global.fetch = async (url, init = {}) => {
     await other.link(U, 'code');
     assert.equal(await d.access(U), 'at-b@x');
     assert.deepEqual([saved().email, saved().old.map(o => o.email)], ['b@x', ['a@x']]);
-    await d.cleanup([{ status: 'PENDING', publish_time: old, urls: [publicUrl(ID(2))] }]);
+    await d.cleanup([post(2, { status: 'PENDING' })]);
     assert.equal(saved().old.length, 1); // ما زال به فيديو منتظر
     await d.cleanup([]);
     assert.equal(saved().old.length, 0); assert.equal(saved().email, 'b@x');

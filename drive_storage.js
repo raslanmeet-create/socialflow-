@@ -6,7 +6,9 @@ const BUCKET = 'bot_sessions';
 const APP_FILE = 'drive_links/app.json';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const TAG = 'socialflow'; // appProperties على كل ملف نرفعه
-const KEEP_MS = 48 * 60 * 60 * 1000; // البوت ينشر X ولينكدإن حتى 36 ساعة بعد الموعد
+const AFTER_SUCCESS_MS = 60 * 60 * 1000;
+const UNUSED_MS = 24 * 60 * 60 * 1000; // ملف رُفع ولم يُحفظ له منشور
+const LOCAL = ['twitter', 'linkedin'];
 const ID_RE = /^[\w-]{20,80}$/;
 const USER_RE = /^[0-9a-f-]{36}$/i;
 
@@ -14,6 +16,23 @@ const publicUrl = id => `https://drive.usercontent.google.com/download?id=${id}&
 const idFromUrl = url => (String(url || '').match(/^https:\/\/drive\.usercontent\.google\.com\/download\?id=([\w-]{20,80})&export=download&confirm=t$/) || [])[1] || null;
 
 class DriveError extends Error {}
+
+// هل ما زال المنشور يحتاج ملفه؟ يُحذف فقط بعد ساعة من نجاح كل المنصات المختارة
+function stillNeedsFile(post, now = Date.now()) {
+    if (post.status !== 'PUBLISHED') return true;
+    let last = Date.parse(post.publishedAt);
+    for (const p of post.platforms || []) {
+        if (LOCAL.includes(p)) {
+            const r = post.localResults?.[p];
+            if (r?.status !== 'published') return true;
+            last = Math.max(last, Date.parse(r.at));
+        } else {
+            const r = post.publishResults?.[p];
+            if (!r?.success || r.feed?.success === false || r.story?.success === false) return true;
+        }
+    }
+    return !(now - last >= AFTER_SUCCESS_MS); // وقت غير معروف = يبقى
+}
 
 function createDrive({ supabase, secret, redirectUri }) {
     const key = crypto.createHash('sha256').update('socialflow-drive:' + secret).digest();
@@ -185,14 +204,18 @@ function createDrive({ supabase, secret, redirectUri }) {
         return { url: publicUrl(id), type: f.mimeType };
     }
 
-    // حذف نهائي لملفات المنصة التي نُشرت أو حُذف منشورها. rows = كل المنشورات (status, publish_time, urls)
-    async function cleanup(rows, now = Date.now()) {
+    // حذف نهائي (بدون المهملات). posts = كل المنشورات التي ملفاتها على Drive
+    async function cleanup(posts, now = Date.now()) {
         const { data: links, error } = await files().list('drive_links', { limit: 1000 });
         if (error) throw new Error(error.message);
-        const needed = new Set();
-        for (const r of rows) {
-            const waiting = ['PENDING', 'PROCESSING'].includes(r.status) || now - Date.parse(r.publish_time) < KEEP_MS;
-            if (waiting) r.urls.forEach(u => { const id = idFromUrl(u); if (id) needed.add(id); });
+        const needed = new Set(), used = new Set();
+        for (const p of posts) {
+            const keep = stillNeedsFile(p, now);
+            for (const id of [p.mediaUrl, p.instagramMediaUrl].map(idFromUrl)) {
+                if (!id) continue;
+                used.add(id);
+                if (keep) needed.add(id);
+            }
         }
         let deleted = 0;
         for (const l of links) {
@@ -208,7 +231,7 @@ function createDrive({ supabase, secret, redirectUri }) {
                     const { files: list } = await (await call(t, `/drive/v3/files?q=${q}&fields=files(id,createdTime)&pageSize=1000`)).json();
                     let left = list.length;
                     for (const f of list) {
-                        if (needed.has(f.id) || now - Date.parse(f.createdTime) < KEEP_MS) continue;
+                        if (needed.has(f.id) || (!used.has(f.id) && now - Date.parse(f.createdTime) < UNUSED_MS)) continue;
                         await call(t, '/drive/v3/files/' + f.id, { method: 'DELETE' });
                         deleted++;
                         left--;
@@ -227,7 +250,17 @@ function createDrive({ supabase, secret, redirectUri }) {
         return deleted;
     }
 
-    return { access, authUrl, userFromState, link, unlink, status, uploadSession, publish, cleanup, saveApp: a => write(APP_FILE, a), _seal: seal, _open: open };
+    // حذف ملفات منشور حذفه صاحبه من الموقع
+    async function remove(userId, ids) {
+        const saved = await read(userFile(userId));
+        for (const l of saved ? [saved, ...(saved.old || [])] : []) {
+            const t = await accessFor(l.refresh_token).catch(() => null);
+            if (!t) continue;
+            for (const id of ids) await call(t, '/drive/v3/files/' + id, { method: 'DELETE' }).catch(e => { if (e.status !== 404) console.warn('[Drive Remove]', e.message); });
+        }
+    }
+
+    return { remove, access, authUrl, userFromState, link, unlink, status, uploadSession, publish, cleanup, saveApp: a => write(APP_FILE, a), _seal: seal, _open: open };
 }
 
-module.exports = { createDrive, DriveError, publicUrl, idFromUrl };
+module.exports = { stillNeedsFile, createDrive, DriveError, publicUrl, idFromUrl };
