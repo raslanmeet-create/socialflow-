@@ -11,12 +11,14 @@ const supabase = { storage: { from: () => ({
 }) } };
 const U = '36a81f14-e396-4670-9cc5-3206c55f2596';
 const ID = n => 'file_' + String(n).padStart(20, '0');
+let account = 'a@x';
 const google = { deleted: [], old: [1, 2, 3, 4], fail: false };
 global.fetch = async (url, init = {}) => {
+    if (url.includes('/about')) return { ok: true, json: async () => ({ user: { emailAddress: account }, storageQuota: { limit: '100', usage: '40' } }) };
     const ok = d => ({ ok: true, status: 200, json: async () => d, headers: new Map() });
-    if (url.includes('oauth2.googleapis.com/token')) return ok({ access_token: 'at', refresh_token: 'rt-secret', expires_in: 3600, scope: 'https://www.googleapis.com/auth/drive.file' });
+    if (url.includes('oauth2.googleapis.com/token')) return ok({ access_token: 'at-' + account, refresh_token: 'rt-secret-' + account, expires_in: 3600, scope: 'https://www.googleapis.com/auth/drive.file' });
     if (init.method === 'DELETE') { google.deleted.push(url.split('/').pop()); return ok({}); }
-    if (url.includes('/drive/v3/files?q=')) return ok({ files: google.old.map(n => ({ id: ID(n) })) });
+    if (url.includes('/drive/v3/files?q=')) return ok({ files: (init.headers.Authorization === 'Bearer at-a@x' ? google.old : []).filter(n => !google.deleted.includes(ID(n))).map(n => ({ id: ID(n), createdTime: google.created })) });
     if (/files\/[\w-]+\?fields/.test(url)) return ok({ id: 'x', mimeType: 'video/mp4', appProperties: google.foreign ? {} : { socialflow: 'media' } });
     return ok({});
 };
@@ -38,6 +40,7 @@ global.fetch = async (url, init = {}) => {
     google.foreign = true; await assert.rejects(d.publish(U, ID(1))); google.foreign = false;
     assert.equal(idFromUrl(publicUrl(ID(1))), ID(1));
     assert.equal(idFromUrl('https://evil.com/download?id=' + ID(1) + '&export=download&confirm=t'), null);
+    google.created = new Date(Date.now() - 96 * 3600e3).toISOString();
     const old = new Date(Date.now() - 72 * 3600e3).toISOString(), fresh = new Date(Date.now() - 3600e3).toISOString();
     await d.cleanup([
         { status: 'PUBLISHED', publish_time: old, urls: [publicUrl(ID(1))] },   // نُشر من 3 أيام: يُحذف
@@ -45,6 +48,18 @@ global.fetch = async (url, init = {}) => {
         { status: 'PUBLISHED', publish_time: fresh, urls: [publicUrl(ID(3))] }   // نُشر الآن
     ]);
     assert.deepEqual(google.deleted, [ID(1), ID(4)]); // 4 حُذف منشوره
+    // تغيير الحساب: الجديد يعمل فورًا، والقديم يبقى فقط حتى تُحذف ملفاته
+    const saved = () => d._open(store.get(`drive_links/${U}.json`));
+    assert.equal((await d.status(U)).email, 'a@x');
+    account = 'b@x';
+    const other = createDrive({ supabase, secret: 's', redirectUri: 'https://r' }); // سيرفر آخر
+    await other.link(U, 'code');
+    assert.equal(await d.access(U), 'at-b@x');
+    assert.deepEqual([saved().email, saved().old.map(o => o.email)], ['b@x', ['a@x']]);
+    await d.cleanup([{ status: 'PENDING', publish_time: old, urls: [publicUrl(ID(2))] }]);
+    assert.equal(saved().old.length, 1); // ما زال به فيديو منتظر
+    await d.cleanup([]);
+    assert.equal(saved().old.length, 0); assert.equal(saved().email, 'b@x');
     await d.unlink(U);
     assert.equal((await d.status(U)).linked, false);
     console.log('✅ drive_storage: كل الاختبارات نجحت');

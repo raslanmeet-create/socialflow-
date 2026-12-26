@@ -77,7 +77,7 @@ async function refreshDriveStatus() {
         st = { error: 'تعذر فحص الربط الآن.' };
     }
     label.textContent = st.linked
-        ? `✅ متصل — ${st.email}${st.free === null ? '' : ` — المتاح ${(st.free / 1073741824).toFixed(1)} جيجا${st.free < 2 * 1073741824 ? ' ⚠️ المساحة قليلة، اربط حسابًا به مساحة أكبر' : ''}`}`
+        ? `✅ حساب Drive: ${st.email}${st.free === null ? '' : ` — المتاح ${(st.free / 1073741824).toFixed(1)} جيجا${st.free < 2 * 1073741824 ? ' ⚠️ المساحة قليلة، اربط حسابًا به مساحة أكبر' : ''}`}`
         : (st.error ? '❌ ' + st.error : 'غير متصل');
     document.getElementById('btnDriveConnect').textContent = st.linked ? '🔄 تغيير حساب Drive' : '🔗 ربط Google Drive';
     document.getElementById('btnDriveDisconnect').style.display = st.linked ? '' : 'none';
