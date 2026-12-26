@@ -34,7 +34,7 @@ async function authHeaders() {
 
 const LOCAL_ACCOUNT_STATUS = {
     connected: '✅ متصل',
-    connecting: '⏳ سجّل دخولك في نافذة Chrome على جهازك، ثم اقفلها',
+    connecting: '⏳ جاري الربط... لو فُتحت نافذة Chrome على جهازك، سجّل دخولك ثم اقفلها',
     blocked: '🔐 يحتاج تحققًا على جهازك',
     error: '❌ لم يكتمل الربط',
     off: 'غير متصل'

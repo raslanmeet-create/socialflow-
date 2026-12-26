@@ -65,6 +65,7 @@ async function button(page, source, { inDialog = false } = {}) {
 // ───────────── X ─────────────
 const X_BLOCKED = /x\.com\/(login|account\/access|i\/flow\/|i\/jf\/onboarding|logout)/;
 const X_POST = '^(post|نشر)$';
+const xTime = id => Number((BigInt(id) >> 22n) + 1288834974657n); // وقت النشر محفوظ داخل رقم المنشور
 function xCheck(page) {
     if (X_BLOCKED.test(page.url())) throw new BlockedError('X يطلب تسجيل الدخول أو التحقق', page.url());
 }
@@ -141,15 +142,15 @@ const twitter = {
         if (snippet.length < 15) return { state: 'unknown' };
         const { identity } = await this.session(page, cfg);
         await page.goto('https://x.com/' + identity, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        if (!await poll(() => page.$('article time'), 30000)) return { state: 'unknown' };
+        if (!await poll(() => page.$('article a[href*="/status/"]'), 30000)) return { state: 'unknown' };
         await sleep(3000);
-        const items = await page.$$eval('article', list => list.map(a => ({
+        const items = await page.$$eval('article', (list, me) => list.map(a => ({
             text: a.innerText,
-            at: a.querySelector('time')?.getAttribute('datetime') || null,
-            url: a.querySelector('time')?.closest('a')?.href || null
-        })));
-        const hit = items.find(i => squash(i.text).includes(snippet) && i.at && Date.parse(i.at) >= since - 120000);
-        return hit ? { state: 'found', url: hit.url } : { state: 'absent' };
+            id: [...a.querySelectorAll('a[href*="/status/"]')].map(l => l.getAttribute('href').match(/^\/(\w+)\/status\/(\d+)/))
+                .find(m => m && m[1].toLowerCase() === me)?.[2] || null
+        })), identity.toLowerCase());
+        const hit = items.find(i => i.id && squash(i.text).includes(snippet) && xTime(i.id) >= since - 120000);
+        return hit ? { state: 'found', url: 'https://x.com/i/status/' + hit.id } : { state: 'absent' };
     }
 };
 
