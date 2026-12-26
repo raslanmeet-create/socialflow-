@@ -1127,17 +1127,38 @@ postForm.addEventListener('submit', async (e) => {
             formData.append('repeatEvery', '1');
         }
     }
-    if (croppedImageBlob) {
-        formData.append('media', croppedImageBlob, selectedMediaFile ? selectedMediaFile.name : 'post-image.jpg');
-    } else if (selectedMediaFile) {
-        formData.append('media', selectedMediaFile);
-    }
+    const mediaFile = croppedImageBlob
+        ? new File([croppedImageBlob], selectedMediaFile ? selectedMediaFile.name : 'post-image.jpg', { type: croppedImageBlob.type })
+        : selectedMediaFile;
+    // الفيديو والملفات الكبيرة تُرفع مباشرة إلى Cloudinary، والسيرفر يستلم الرابط فقط
+    const uploadDirect = mediaFile && (mediaFile.type.startsWith('video/') || mediaFile.size > 3 * 1024 * 1024);
+    if (mediaFile && !uploadDirect) formData.append('media', mediaFile);
 
     btnSubmit.disabled = true;
     const originalText = btnSubmitText.textContent;
-    btnSubmitText.textContent = isScheduled ? 'جاري الجدولة بالسحابة...' : 'جاري الإرسال للمنصات...';
+    const keepPageOpen = e => { e.preventDefault(); e.returnValue = ''; };
 
     try {
+        if (uploadDirect) {
+            window.addEventListener('beforeunload', keepPageOpen);
+            btnSubmitText.textContent = 'جاري تجهيز الملف...';
+            try {
+                const media = await window.mediaUpload.upload(mediaFile, {
+                    headers: await authHeaders(),
+                    cloudinary: userConfig.cloudinary,
+                    onStatus: text => { btnSubmitText.textContent = text + ' — لا تغلق الصفحة'; }
+                });
+                formData.append('mediaUrl', media.url);
+                formData.append('mediaType', media.type);
+                formData.append('mediaWidth', media.width || '');
+                formData.append('mediaHeight', media.height || '');
+            } catch (e) {
+                console.error(e);
+                showAlert('⚠️ ' + e.message, 'error');
+                return;
+            }
+        }
+        btnSubmitText.textContent = isScheduled ? 'جاري الجدولة بالسحابة...' : 'جاري الإرسال للمنصات...';
         const response = await fetch('/api/publish', {
             method: 'POST',
             headers: await authHeaders(),
@@ -1243,6 +1264,7 @@ postForm.addEventListener('submit', async (e) => {
         console.error(err);
         showAlert('تعذر الاتصال بالخادم، تأكد من تشغيل المشروع.', 'error');
     } finally {
+        window.removeEventListener('beforeunload', keepPageOpen);
         btnSubmit.disabled = false;
         btnSubmitText.textContent = originalText;
     }

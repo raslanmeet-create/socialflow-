@@ -78,7 +78,7 @@ function openForUser(platform, url) {
 async function downloadMedia(url) {
     const u = new URL(url);
     if (u.protocol !== 'https:' || u.hostname !== 'res.cloudinary.com') throw Object.assign(new Error('رابط الوسائط ليس من Cloudinary.'), { fatal: true });
-    const res = await fetch(u, { signal: AbortSignal.timeout(10 * 60 * 1000), redirect: 'error' });
+    const res = await fetch(u, { signal: AbortSignal.timeout(25 * 60 * 1000), redirect: 'error' });
     if (!res.ok) throw new Error('تعذر تحميل الوسائط: ' + res.status);
     if (Number(res.headers.get('content-length')) > MAX_MEDIA_BYTES) throw Object.assign(new Error('ملف الوسائط أكبر من 512 ميجا.'), { fatal: true });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'socialflow-'));

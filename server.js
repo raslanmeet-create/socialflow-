@@ -154,13 +154,14 @@ async function getScheduledPosts() {
     }
 }
 
-async function saveScheduledPosts(posts) {
+// changed: الصفوف التي تغيرت فقط. النشر قد يستغرق دقائق، وحفظ كل الصفوف بنسخة قديمة يمسح تعديلات غيرنا أو يعيد ما حُذف
+async function saveScheduledPosts(posts, changed = posts) {
     // 1. حفظ سحابي دائم في Supabase لمنع فقدان أو حذف المنشورات عند تدوير سيرفرات Vercel
     if (supabaseAdmin && Array.isArray(posts)) {
         try {
             const isUuid = (val) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
             const defaultAdminId = '36a81f14-e396-4670-9cc5-3206c55f2596';
-            for (const post of posts) {
+            for (const post of changed) {
                 if (!post || !post.id) continue;
                 const postUserId = isUuid(post.userId) ? post.userId : defaultAdminId;
 
@@ -4403,6 +4404,51 @@ async function sendTelegramGroupNotification(post, publishResults, userId) {
 }
 
 // 2. مسار النشر والجدولة (POST /api/publish)
+// بيانات Cloudinary الخاصة بالمستخدم: من الطلب، وإلا المحفوظة في حسابه
+async function resolveCloudinary(userCloudinary, userId) {
+    const usable = c => (c && c.cloudName && c.apiKey && c.apiSecret)
+        ? { cloudName: c.cloudName.trim(), apiKey: c.apiKey.trim(), apiSecret: c.apiSecret.trim() } : null;
+    try {
+        const own = usable(typeof userCloudinary === 'string' ? JSON.parse(userCloudinary) : userCloudinary);
+        if (own) return own;
+    } catch (e) {}
+    if (!userId || !supabaseAdmin) return null;
+    const { data, error } = await supabaseAdmin.from('user_profiles').select('auto_reply_config').eq('id', userId).maybeSingle();
+    if (error) console.warn('Error fetching user Cloudinary from DB:', error.message);
+    return usable(data?.auto_reply_config?.cloudinary);
+}
+
+// وسائط رفعها المتصفح مباشرة: لا نقبل إلا رابطًا من سحابة المستخدم نفسه ومن مجلد المنصة
+function isOwnUploadedMedia(url, type, cloudName) {
+    const m = String(url || '').match(/^https:\/\/res\.cloudinary\.com\/([\w-]+)\/(image|video)\/upload\/v\d+\/socialflow_uploads\/[\w-]+\.\w{2,5}$/);
+    return Boolean(m) && m[1] === cloudName && String(type || '').startsWith(m[2] + '/');
+}
+
+// توقيع رفع مباشر من المتصفح إلى Cloudinary، لأن Vercel لا يستقبل أكثر من 4.5 ميجا
+app.post('/api/media/sign', async (req, res) => {
+    try {
+        const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+        const { data } = token && supabaseAdmin ? await supabaseAdmin.auth.getUser(token) : {};
+        if (!data?.user) return res.status(401).json({ success: false, message: 'انتهت جلسة الدخول، سجّل الدخول من جديد ثم ارفع الملف.' });
+        const cloud = await resolveCloudinary(req.body.userCloudinary, data.user.id);
+        if (!cloud) return res.status(400).json({ success: false, message: '⚠️ لرفع الصور والفيديوهات، أدخل بيانات حساب Cloudinary في نافذة الإعدادات أولاً.' });
+        const kind = req.body.kind === 'video' ? 'video' : 'image';
+        const auth = { cloud_name: cloud.cloudName, api_key: cloud.apiKey, api_secret: cloud.apiSecret };
+        const usage = await cloudinary.api.usage(auth).catch(() => null);
+        const maxBytes = usage?.media_limits?.[`${kind}_max_size_bytes`] || (kind === 'video' ? 100 : 10) * 1024 * 1024;
+        const params = { folder: 'socialflow_uploads', timestamp: Math.floor(Date.now() / 1000) };
+        res.json({
+            success: true,
+            maxBytes,
+            uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud.cloudName)}/${kind}/upload`,
+            fields: { ...params, api_key: cloud.apiKey, signature: cloudinary.utils.api_sign_request(params, cloud.apiSecret) }
+        });
+    } catch (e) {
+        console.error('media sign:', e.message);
+        res.status(500).json({ success: false, message: 'تعذر تجهيز رفع الملف، حاول مرة ثانية.' });
+    }
+});
+
 app.post('/api/publish', upload.any(), async (req, res) => {
     try {
         const { 
@@ -4498,7 +4544,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
                 platforms: parsedPlatforms,
                 content,
                 customCaptions: parsedCustomCaptions,
-                mediaUrl: (req.files || []).some(f => f.fieldname === 'media') ? 'pending' : null
+                mediaUrl: (req.body.mediaUrl || (req.files || []).some(f => f.fieldname === 'media')) ? 'pending' : null
             });
             if (localError) return res.status(400).json({ success: false, message: localError });
         }
@@ -4532,39 +4578,25 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         }
 
         // إذا كان هناك ملف ميديا رئيسي أو صور تعليقات، نحتاج بيانات Cloudinary الخاصة بالمستخدم
-        if (mainMediaFile || commentFiles.length > 0) {
-            let customCloudinary = null;
-            if (userCloudinary) {
-                try {
-                    const uc = typeof userCloudinary === 'string' ? JSON.parse(userCloudinary) : userCloudinary;
-                    if (uc.cloudName && uc.apiKey && uc.apiSecret) {
-                        customCloudinary = uc;
-                    }
-                } catch (e) {}
-            }
-
-            if (!customCloudinary && userId && supabaseAdmin) {
-                try {
-                    const { data: userRow } = await supabaseAdmin
-                        .from('user_profiles')
-                        .select('auto_reply_config')
-                        .eq('id', userId)
-                        .maybeSingle();
-                    if (userRow?.auto_reply_config?.cloudinary?.cloudName && 
-                        userRow?.auto_reply_config?.cloudinary?.apiKey && 
-                        userRow?.auto_reply_config?.cloudinary?.apiSecret) {
-                        customCloudinary = userRow.auto_reply_config.cloudinary;
-                    }
-                } catch (dbErr) {
-                    console.warn('Error fetching user Cloudinary from DB:', dbErr.message);
-                }
-            }
+        const directMediaUrl = mainMediaFile ? null : (req.body.mediaUrl || null);
+        const directMediaType = directMediaUrl ? String(req.body.mediaType || '') : null;
+        if (mainMediaFile || directMediaUrl || commentFiles.length > 0) {
+            const customCloudinary = await resolveCloudinary(userCloudinary, userId);
 
             if (!customCloudinary || !customCloudinary.cloudName || !customCloudinary.apiKey || !customCloudinary.apiSecret) {
                 return res.status(400).json({
                     success: false,
                     message: '⚠️ لرفع الصور والفيديوهات أو إرفاق صور في التعليقات، يرجى إدخال بيانات حساب Cloudinary السحابي المجاني الخاص بك في نافذة الإعدادات أولاً (Cloud Name, API Key, API Secret).'
                 });
+            }
+
+            if (directMediaUrl) {
+                if (!isOwnUploadedMedia(directMediaUrl, directMediaType, customCloudinary.cloudName)) {
+                    return res.status(400).json({ success: false, message: 'رابط الوسائط غير صالح، ارفع الملف من جديد.' });
+                }
+                cloudUrl = directMediaUrl;
+                mediaWidth = Number(req.body.mediaWidth) || null;
+                mediaHeight = Number(req.body.mediaHeight) || null;
             }
 
             // رفع الميديا الرئيسية للبوست
@@ -4629,7 +4661,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             mediaUrl: cloudUrl,
             mediaWidth,
             mediaHeight,
-            mediaType: mainMediaFile ? mainMediaFile.mimetype : null,
+            mediaType: mainMediaFile ? mainMediaFile.mimetype : directMediaType,
             platforms: parsedPlatforms,
             facebookPlacements: parsedFbPlacements,
             instagramPlacements: parsedIgPlacements,
@@ -4666,6 +4698,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             postData.status = 'PENDING';
 
             const posts = await getScheduledPosts();
+            const existing = posts.length;
             posts.push(postData);
 
             // إذا طلب المستخدم تكرار المنشور مسبقاً على جدول ومخطط المواعيد مباشرة
@@ -4688,7 +4721,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
                 console.log(`[Repeat on Grid] تم إنشاء ${repeatGridCount} منشورات مكررة على الجدول مباشرة.`);
             }
 
-            await saveScheduledPosts(posts);
+            await saveScheduledPosts(posts, posts.slice(existing));
 
             return res.json({
                 success: true,
@@ -4716,7 +4749,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         try {
             const allPosts = await getScheduledPosts();
             allPosts.push(postData);
-            await saveScheduledPosts(allPosts);
+            await saveScheduledPosts(allPosts, [postData]);
         } catch (e) {
             console.warn('Could not save published post to history:', e.message);
         }
@@ -5084,10 +5117,17 @@ app.get('/api/cron', async (req, res) => {
     try {
         const posts = await getScheduledPosts();
         const now = new Date();
-        let updated = false;
+        const changed = new Set();
         let publishedCount = 0;
 
-        for (const post of posts) {
+        for (const post of [...posts]) {
+            // السيرفر توقف في منتصف النشر: لا نعيد النشر تلقائيًا لأن بعض المنصات قد تكون نشرته
+            if (post.status === 'PROCESSING' && post.processingAt && now - new Date(post.processingAt) > 15 * 60 * 1000) {
+                post.status = 'FAILED';
+                post.error = 'توقف السيرفر أثناء النشر. راجع فيسبوك وإنستجرام قبل إعادة النشر.';
+                changed.add(post);
+                continue;
+            }
             if (post.status === 'PENDING' && new Date(post.scheduledTime) <= now) {
                 // 1. قفل فوري في الذاكرة لمنع تكرار النشر في نفس العملية
                 if (activePublishingIds.has(post.id)) {
@@ -5101,7 +5141,7 @@ app.get('/api/cron', async (req, res) => {
                     try {
                         const { data: lockRows, error: lockErr } = await supabaseAdmin
                             .from('scheduled_posts')
-                            .update({ status: 'PROCESSING' })
+                            .update({ status: 'PROCESSING', post_results: { ...post, status: 'PROCESSING', processingAt: now.toISOString() } })
                             .eq('id', post.id)
                             .eq('status', 'PENDING')
                             .select('id');
@@ -5117,6 +5157,7 @@ app.get('/api/cron', async (req, res) => {
                 }
 
                 post.status = 'PROCESSING';
+                post.processingAt = now.toISOString();
                 console.log(`[⏰ Cron] معالجة البوست المستحق: ${post.id}`);
 
                 try {
@@ -5138,7 +5179,7 @@ app.get('/api/cron', async (req, res) => {
                                     console.warn(`[⏰ Cron] تم إلغاء نشر المنشور ${post.id} لأن حساب المستخدم (${uRow.email}) معلق أو اشتراكه منتهٍ.`);
                                     post.status = 'CANCELLED';
                                     post.error = 'تم إلغاء النشر لعدم وجود اشتراك نشط.';
-                                    updated = true;
+                                    changed.add(post);
                                     continue;
                                 }
                             }
@@ -5175,24 +5216,25 @@ app.get('/api/cron', async (req, res) => {
                             createdAt: new Date().toISOString()
                         };
                         posts.push(nextPost);
+                        changed.add(nextPost);
                         console.log(`🔄 [Cron تكرار] تم إنشاء الجدولة القادمة للمنشور ${post.id} بتاريخ: ${nextScheduledIso} (${post.repeatInterval})`);
                     }
 
-                    updated = true;
+                    changed.add(post);
                     publishedCount++;
                 } catch (err) {
                     console.error('Error in Cron publishing:', err);
                     post.status = 'FAILED';
                     post.error = err.message;
-                    updated = true;
+                    changed.add(post);
                 } finally {
                     activePublishingIds.delete(post.id);
                 }
             }
         }
 
-        if (updated) {
-            await saveScheduledPosts(posts);
+        if (changed.size > 0) {
+            await saveScheduledPosts(posts, [...changed]);
         }
 
         res.json({ success: true, publishedCount, timestamp: now.toISOString() });
@@ -5256,6 +5298,9 @@ async function executePublish(post) {
         ? post.instagramPlacements 
         : (post.instagramPlacement === 'story' ? ['story'] : (post.instagramPlacement === 'both' ? ['feed', 'story'] : ['feed']));
 
+    // فيسبوك وإنستجرام معًا: الفيديو الكبير يحتاج دقائق، والسيرفر له 5 دقائق فقط لكل نشر
+    const deadline = Date.now() + 230 * 1000;
+    const publishFacebook = async () => {
     // 1. فيسبوك (Facebook)
     if (post.platforms.includes('facebook') && post.pageId) {
         results.facebook = {};
@@ -5297,6 +5342,8 @@ async function executePublish(post) {
         }
     }
 
+    };
+    const publishInstagram = async () => {
     // 2. انستجرام (Instagram)
     if (post.platforms.includes('instagram')) {
         results.instagram = {};
@@ -5306,7 +5353,7 @@ async function executePublish(post) {
             // أ. منشور عادي في الحساب (Feed)
             if (igPlacements.includes('feed')) {
                 try {
-                    results.instagram.feed = await publishToInstagram(igUserId, pageAccessToken, post, igCaption);
+                    results.instagram.feed = await publishToInstagram(igUserId, pageAccessToken, post, igCaption, deadline);
                     if (allComments.length > 0 && results.instagram.feed.success) {
                         results.instagram.comments = [];
                         for (let ci = 0; ci < allComments.length; ci++) {
@@ -5328,7 +5375,7 @@ async function executePublish(post) {
             // ب. ستوري في الحساب (Story)
             if (igPlacements.includes('story')) {
                 try {
-                    results.instagram.story = await publishToInstagramStory(igUserId, pageAccessToken, post);
+                    results.instagram.story = await publishToInstagramStory(igUserId, pageAccessToken, post, deadline);
                 } catch (err) {
                     results.instagram.story = { success: false, error: err.message };
                 }
@@ -5340,6 +5387,9 @@ async function executePublish(post) {
             }
         }
     }
+
+    };
+    await Promise.all([publishFacebook(), publishInstagram()]);
 
     // 3. X ولينكدإن: ينشرهما البوت على جهاز صاحب الموقع (local_social_worker.js) بعد هذه الخطوة
     for (const p of localSocial.localPlatformsOf(post.platforms)) {
@@ -5463,7 +5513,7 @@ async function publishToFacebookPage(pageId, token, post, caption) {
 }
 
 // دالة النشر على انستجرام مع حماية أبعاد الصورة والكابشن المخصص
-async function publishToInstagram(igUserId, token, post, caption) {
+async function publishToInstagram(igUserId, token, post, caption, deadline) {
     if (!post.mediaUrl) {
         throw new Error('انستجرام يشترط إرفاق صورة أو فيديو لنشر البوست.');
     }
@@ -5498,10 +5548,10 @@ async function publishToInstagram(igUserId, token, post, caption) {
     console.log(`[Instagram Container Created] تم إنشاء الحاوية: ${creationId} (نوع: ${isVideo ? 'فيديو' : 'صورة'})`);
 
     // الخطوة 2: فحص وتأكيد جهوزية انستجرام للوسائط (سواء صورة أو فيديو) لتجنب خطأ Media ID is not available
-    const maxRetries = isVideo ? 25 : 12; // 50 ثانية للفيديو، 24 ثانية للصور
+    const maxRetries = isVideo ? 200 : 12; // الفيديو حتى مهلة النشر (deadline)، والصور 24 ثانية
     let ready = false;
-    for (let i = 0; i < maxRetries; i++) {
-        await new Promise(r => setTimeout(r, 2000));
+    for (let i = 0; i < maxRetries && !(isVideo && Date.now() > deadline); i++) {
+        await new Promise(r => setTimeout(r, isVideo ? 4000 : 2000));
         try {
             const statusRes = await fetch(`https://graph.facebook.com/v21.0/${creationId}?fields=status_code&access_token=${token}`);
             const statusData = await statusRes.json();
@@ -5520,6 +5570,8 @@ async function publishToInstagram(igUserId, token, post, caption) {
             console.warn(`[Instagram Status Warning] محاولة ${i + 1}:`, err.message);
         }
     }
+
+    if (isVideo && !ready) throw new Error('استغرق انستجرام وقتاً أطول من المعتاد لتجهيز الفيديو، فلم يُنشر عليه.');
 
     // الخطوة 3: نشر الحاوية (Publish) مع إعادة المحاولة الذكية لتفادي أي تأخير لحظي في شبكة Meta
     let pubData = null;
@@ -5671,7 +5723,7 @@ async function publishToFacebookStory(pageId, token, post) {
 }
 
 // دالة النشر كـ Story على انستجرام (Instagram Story)
-async function publishToInstagramStory(igUserId, token, post) {
+async function publishToInstagramStory(igUserId, token, post, deadline) {
     if (!post.mediaUrl) {
         throw new Error('انستجرام يشترط إرفاق صورة أو فيديو لنشر الستوري.');
     }
@@ -5702,8 +5754,8 @@ async function publishToInstagramStory(igUserId, token, post) {
 
     // انتظار معالجة انستجرام للستوري
     let ready = false;
-    for (let i = 0; i < 15; i++) {
-        await new Promise(r => setTimeout(r, 2000));
+    for (let i = 0; isVideo ? Date.now() < deadline : i < 15; i++) {
+        await new Promise(r => setTimeout(r, isVideo ? 4000 : 2000));
         const statusRes = await fetch(`https://graph.facebook.com/v21.0/${creationId}?fields=status_code&access_token=${token}`);
         const statusData = await statusRes.json();
         if (statusData.status_code === 'FINISHED') {

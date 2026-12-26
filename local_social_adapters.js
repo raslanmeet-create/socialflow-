@@ -23,6 +23,9 @@ async function poll(fn, timeout, step = 500) {
     }
 }
 
+const isVideoFile = file => /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(file || '');
+const UPLOAD_MS = 25 * 60 * 1000; // رفع فيديو 100 ميجا من إنترنت منزلي بطيء
+
 async function typeText(page, editor, text) {
     await editor.click();
     const lines = text.replace(/\r/g, '').split('\n');
@@ -114,7 +117,7 @@ const twitter = {
         const ready = await poll(async () => {
             xCheck(page);
             return button(page, X_POST, { inDialog: true });
-        }, mediaPath ? 300000 : 15000);
+        }, isVideoFile(mediaPath) ? UPLOAD_MS : mediaPath ? 300000 : 15000);
         if (!ready) throw new Error('زر النشر في X غير متاح (النص أطول من المسموح أو الوسائط لم تكتمل).');
     },
 
@@ -166,6 +169,16 @@ const LI = {
     next: '^(next|done|التالي|تم)$',
     post: '^(post|نشر)$'
 };
+// لينكدإن يرفع الفيديو بعد الضغط على «نشر»، وإغلاق المتصفح قبل اكتمال الرفع يُفشل المنشور
+const liUploads = new WeakMap();
+function trackUploads(page) {
+    const state = { active: new Set(), last: Date.now() };
+    const done = r => { if (state.active.delete(r)) state.last = Date.now(); };
+    page.on('request', r => { if (r.method() === 'PUT' || /upload/i.test(r.url()) && r.method() === 'POST') { state.active.add(r); state.last = Date.now(); } });
+    page.on('requestfinished', done);
+    page.on('requestfailed', done);
+    liUploads.set(page, state);
+}
 const activityTime = id => Number(BigInt(id) >> 22n);
 
 const linkedin = {
@@ -212,6 +225,7 @@ const linkedin = {
             throw new FatalError(`نافذة لينكدإن ليست باسم صفحة «${cfg.pageName}»، فتم الإلغاء حتى لا يُنشر على حسابك الشخصي.`);
         }
 
+        if (isVideoFile(mediaPath)) trackUploads(page);
         if (mediaPath) {
             const media = await poll(() => button(page, LI.media, { inDialog: true }), 15000);
             if (!media) throw new Error('لم يظهر زر الوسائط في لينكدإن.');
@@ -224,7 +238,7 @@ const linkedin = {
                 if (!input) throw new Error('لم يظهر اختيار الملف في لينكدإن.');
                 await input.uploadFile(mediaPath);
             }
-            const next = await poll(() => button(page, LI.next, { inDialog: true }), 300000);
+            const next = await poll(() => button(page, LI.next, { inDialog: true }), isVideoFile(mediaPath) ? UPLOAD_MS : 300000);
             if (!next) throw new Error('لم تكتمل وسائط لينكدإن.');
             await next.click();
         }
@@ -246,7 +260,9 @@ const linkedin = {
             const post = await button(page, LI.post, { inDialog: true });
             if (!post) throw new Error('اختفى زر النشر في لينكدإن.');
             await post.click();
-            await poll(async () => { liCheck(page); return urn; }, 90000);
+            const uploads = liUploads.get(page);
+            await poll(async () => { liCheck(page); return urn; }, uploads ? UPLOAD_MS : 90000);
+            if (urn && uploads) await poll(async () => uploads.active.size === 0 && Date.now() - uploads.last > 15000, UPLOAD_MS);
         } finally {
             page.off('response', listen);
         }
