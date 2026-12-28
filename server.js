@@ -1373,12 +1373,16 @@ app.post('/api/autoreply/test-simulate', async (req, res) => {
 
         const effectiveConfig = config || await getAutoReplyConfig(config?.pageId);
         const simSenderName = senderName || 'أحمد علي';
-        const replyResult = applyFixedDmMessage(await generateAutoReplyWithGroq({
+        const aiReply = await generateAutoReplyWithGroq({
             postCaption: postCaption || '',
             commentText: commentText.trim(),
             config: effectiveConfig,
             senderName: simSenderName
-        }), effectiveConfig, simSenderName);
+        });
+        const replyResult = applyFixedCommentReply(
+            applyFixedDmMessage(aiReply, effectiveConfig, simSenderName),
+            effectiveConfig, simSenderName
+        );
 
         const actions = ['like', 'reply'];
         if (replyResult.sendDm && replyResult.privateMessage) {
@@ -1418,13 +1422,29 @@ function applyFixedDmMessage(replyData, config, senderName) {
     if (!fixed || !replyData || replyData.intent === 'negative') return replyData;
     if (replyData.intent !== 'inquiry' && config.fixedDmAllComments !== true) return replyData;
 
+    const message = fillFixedText(fixed, senderName);
+    if (!message) return replyData;
+    return { ...replyData, privateMessage: message, sendDm: true };
+}
+
+// التعليق الثابت من إعدادات الصفحة: يحل محل الرد العام بتاع الذكاء الاصطناعي
+// للاستفسارات، ولكل التعليقات لو fixedCommentAllComments مفعّل
+function applyFixedCommentReply(replyData, config, senderName) {
+    const fixed = (config && typeof config.fixedCommentReply === 'string') ? config.fixedCommentReply.trim() : '';
+    if (!fixed || !replyData || replyData.intent === 'negative') return replyData;
+    if (replyData.intent !== 'inquiry' && config.fixedCommentAllComments !== true) return replyData;
+
+    const reply = fillFixedText(fixed, senderName);
+    if (!reply) return replyData;
+    return { ...replyData, publicReply: reply };
+}
+
+// يحط اسم العميل مكان {الاسم} في النصوص الثابتة
+function fillFixedText(text, senderName) {
     const rawName = (typeof senderName === 'string' ? senderName : '').replace(/[@_.]/g, ' ').trim();
     const isGeneric = !rawName || rawName.includes('عميل') || /^(user|acc|fb)\d*/i.test(rawName);
     const nameText = isGeneric ? 'حضرتك' : rawName;
-
-    const message = stripMarkdownForChat(fixed.replace(/\{\s*(الاسم|الإسم|name)\s*\}/gi, nameText)).trim();
-    if (!message) return replyData;
-    return { ...replyData, privateMessage: message, sendDm: true };
+    return stripMarkdownForChat(text.replace(/\{\s*(الاسم|الإسم|name)\s*\}/gi, () => nameText)).trim();
 }
 
 // ماسنجر وانستجرام لا يدعمان Markdown: تحويل أي تنسيق لنص عادي حتى لا تظهر النجوم للعميل
@@ -2243,6 +2263,8 @@ async function handleIncomingComment({ platform, pageOrIgId, commentId, commentT
 
     // الرسالة الخاصة الثابتة لو المستخدم كاتبها في الإعدادات
     replyData = applyFixedDmMessage(replyData, config, senderName);
+    // التعليق الثابت لو المستخدم كاتبه في الإعدادات
+    replyData = applyFixedCommentReply(replyData, config, senderName);
 
     const actionsTaken = [];
 

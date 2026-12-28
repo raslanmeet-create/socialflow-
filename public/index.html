@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1798313038">
+    <link rel="stylesheet" href="style.css?v=v_1798491665355">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -1054,6 +1054,16 @@
                                 <div class="form-group" style="margin-top: 10px;">
                                     <label class="section-label">برومبت النظام المولد (قابلاً للمراجعة والتعديل اليدوي):</label>
                                     <textarea id="arCustomSystemPrompt" rows="6" class="settings-input text-area custom-prompt-textarea" placeholder="سيظهر هنا برومبت النظام المخصص بعد الضغط على الزر أعلاه، ويمكنك تعديله كما تشاء..."></textarea>
+                                </div>
+
+                                <div class="form-group" style="margin-top: 18px;">
+                                    <label class="section-label" for="arFixedCommentReply">💬 تعليق ثابت للرد على التعليقات (اختياري):</label>
+                                    <span class="box-sub" style="display: block; margin-bottom: 8px;">لو كتبت رد هنا، هو اللي هينزل تحت تعليق العميل بدل رد الذكاء الاصطناعي. اكتب {الاسم} وهيتحط مكانها اسم العميل. سيبه فاضي عشان الذكاء الاصطناعي يكتب الرد.</span>
+                                    <textarea id="arFixedCommentReply" rows="3" class="settings-input text-area" placeholder="مثال:&#10;أهلاً {الاسم} 🌸 بعتنالك كل التفاصيل في رسالة خاصة 📩"></textarea>
+                                    <label style="display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; cursor: pointer;">
+                                        <input type="checkbox" id="arFixedCommentAllComments">
+                                        <span>رد بيه على كل التعليقات (حتى الشكر والتشجيع)، مش الاستفسارات بس</span>
+                                    </label>
                                 </div>
 
                                 <div class="form-group" style="margin-top: 18px;">
@@ -2669,7 +2679,7 @@ https://www.facebook.com/.../posts/..." required></textarea>
 
     <script src="vendor/cropper.min.js"></script>
     <script src="video-upload.js?v=v_1798325368"></script>
-    <script src="app.js?v=v_1798325368"></script>
+    <script src="app.js?v=v_1798491665355"></script>
     <p style="text-align:center;margin:24px 0;font-size:13px;"><a href="/privacy.html" style="color:inherit;">سياسة الخصوصية</a></p>
 </body>
 </html>

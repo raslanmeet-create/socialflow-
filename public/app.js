@@ -288,6 +288,8 @@ const postsChecklistContainer = document.getElementById('postsChecklistContainer
 const btnGenerateCustomPrompt = document.getElementById('btnGenerateCustomPrompt');
 const btnGeneratePromptText = document.getElementById('btnGeneratePromptText');
 const arCustomSystemPrompt = document.getElementById('arCustomSystemPrompt');
+const arFixedCommentReply = document.getElementById('arFixedCommentReply');
+const arFixedCommentAllComments = document.getElementById('arFixedCommentAllComments');
 const arFixedDmMessage = document.getElementById('arFixedDmMessage');
 const arFixedDmAllComments = document.getElementById('arFixedDmAllComments');
 
@@ -3780,6 +3782,8 @@ async function loadAutoReplyConfigUI(pageId) {
     if (arNiche) arNiche.value = config.niche || '';
     if (arEmailInput) arEmailInput.value = config.email || '';
     if (arCustomSystemPrompt) arCustomSystemPrompt.value = config.customPrompt || '';
+    if (arFixedCommentReply) arFixedCommentReply.value = config.fixedCommentReply || '';
+    if (arFixedCommentAllComments) arFixedCommentAllComments.checked = config.fixedCommentAllComments === true;
     if (arFixedDmMessage) arFixedDmMessage.value = config.fixedDmMessage || '';
     if (arFixedDmAllComments) arFixedDmAllComments.checked = config.fixedDmAllComments === true;
     if (arGroqApiKey) arGroqApiKey.value = config.groqApiKey || userConfig.groqApiKey || '';
@@ -3863,6 +3867,8 @@ async function saveAutoReplyConfigUI() {
         email: arEmailInput ? arEmailInput.value.trim() : '',
         socialLinks: collectSocialData(),
         customPrompt: arCustomSystemPrompt ? arCustomSystemPrompt.value.trim() : '',
+        fixedCommentReply: arFixedCommentReply ? arFixedCommentReply.value.trim() : '',
+        fixedCommentAllComments: arFixedCommentAllComments ? arFixedCommentAllComments.checked : false,
         fixedDmMessage: arFixedDmMessage ? arFixedDmMessage.value.trim() : '',
         fixedDmAllComments: arFixedDmAllComments ? arFixedDmAllComments.checked : false,
         targetAllPosts: isTargetAll,
@@ -3889,6 +3895,18 @@ async function saveAutoReplyConfigUI() {
         if (data.success) {
             // حفظ إعدادات الرد التلقائي في حساب المستخدم في Supabase و localStorage
             let userAutoReply = userConfig.autoReplyConfig || {};
+            // نبدأ من أحدث نسخة محفوظة، عشان مانرجّعش إعدادات اتغيرت من قسم تاني (زي جروبات النشر)
+            let freshLoaded = false;
+            if (currentAuthUser && supabaseClient) {
+                try {
+                    const { data: freshRow, error: freshErr } = await supabaseClient.from('user_profiles')
+                        .select('auto_reply_config').eq('id', currentAuthUser.id).maybeSingle();
+                    if (!freshErr && freshRow && freshRow.auto_reply_config) {
+                        userAutoReply = freshRow.auto_reply_config;
+                        freshLoaded = true;
+                    }
+                } catch (e) {}
+            }
             if (typeof userAutoReply !== 'object' || !userAutoReply) userAutoReply = {};
 
             if (targetPageId) {
@@ -3908,7 +3926,7 @@ async function saveAutoReplyConfigUI() {
             userConfig.groqApiKey = config.groqApiKey || userConfig.groqApiKey || '';
 
             if (currentAuthUser && supabaseClient) {
-                try {
+                if (freshLoaded) try {
                     const { error: dbErr } = await supabaseClient.from('user_profiles').update({
                         auto_reply_config: userAutoReply,
                         groq_api_key: userConfig.groqApiKey,
@@ -3967,6 +3985,8 @@ async function runAutoReplySimulation() {
         email: arEmailInput ? arEmailInput.value.trim() : '',
         socialLinks: collectSocialData(),
         customPrompt: arCustomSystemPrompt ? arCustomSystemPrompt.value.trim() : '',
+        fixedCommentReply: arFixedCommentReply ? arFixedCommentReply.value.trim() : '',
+        fixedCommentAllComments: arFixedCommentAllComments ? arFixedCommentAllComments.checked : false,
         fixedDmMessage: arFixedDmMessage ? arFixedDmMessage.value.trim() : '',
         fixedDmAllComments: arFixedDmAllComments ? arFixedDmAllComments.checked : false,
         groqApiKey: arGroqApiKey ? arGroqApiKey.value.trim() : (userConfig.groqApiKey || ''),
