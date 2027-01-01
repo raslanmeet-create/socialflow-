@@ -3100,7 +3100,7 @@ app.post('/api/agent/report-task', async (req, res) => {
             if (error) post.groups_error = error;
         }
 
-        await saveScheduledPosts(posts);
+        await saveScheduledPosts(posts, [post]);
 
         if (supabaseAdmin) {
             try {
@@ -5146,9 +5146,9 @@ app.put('/api/scheduled/:id', async (req, res) => {
             post.youtubeSignature = signYouTubePost(post, SUPABASE_SERVICE_ROLE_KEY);
         }
 
-        await saveScheduledPosts(posts);
+        await saveScheduledPosts(posts, [post]);
 
-        const msg = liveUpdated 
+        const msg = liveUpdated
             ? 'تم تحديث المنشور بنجاح على فيسبوك وفي سجل المواعيد!'
             : 'تم تحديث المنشور بنجاح في سجل المواعيد!';
 
@@ -5296,7 +5296,7 @@ app.post('/api/scheduled/repeat', async (req, res) => {
             posts.push(clone);
         }
 
-        await saveScheduledPosts(posts);
+        await saveScheduledPosts(posts, newPosts);
 
         console.log(`[Repeat on Grid] تم تكرار المنشور ${postId} لـ ${newPosts.length} مواعيد جديدة على الجدول بنجاح.`);
 
@@ -5353,7 +5353,7 @@ app.post('/api/posts/sync-page', async (req, res) => {
         }
 
         if (addedCount > 0) {
-            await saveScheduledPosts(currentPosts);
+            await saveScheduledPosts(currentPosts, currentPosts.slice(-addedCount));
         }
 
         res.json({ success: true, addedCount, total: currentPosts.length });
