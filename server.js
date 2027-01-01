@@ -5568,7 +5568,9 @@ async function executePublish(post) {
             try {
                 results.facebook.feed = await publishToFacebookPage(post.pageId, pageAccessToken, post, fbCaption);
                 if (allComments.length > 0 && results.facebook.feed.success) {
-                    const targetId = results.facebook.feed.post_id || results.facebook.feed.id;
+                    // بوست الفيديو بيرجع رقمه من غير رقم الصفحة، وفيسبوك بيرفض التعليق من غيره
+                    const postId = results.facebook.feed.post_id;
+                    const targetId = postId && !String(postId).includes('_') ? `${post.pageId}_${postId}` : (postId || results.facebook.feed.id);
                     results.facebook.comments = [];
                     for (let ci = 0; ci < allComments.length; ci++) {
                         const c = allComments[ci];
