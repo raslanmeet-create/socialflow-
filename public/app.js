@@ -16,7 +16,7 @@ function applyOwnerPlatforms() {
     const show = isOwnerUser();
     document.querySelectorAll('.owner-only-platform').forEach(el => { el.style.display = show ? '' : 'none'; });
     if (!show) {
-        ['plat-twitter', 'plat-linkedin'].forEach(id => {
+        ['plat-twitter', 'plat-linkedin', 'plat-youtube'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.checked = false;
         });
@@ -109,9 +109,61 @@ window.addEventListener('load', () => {
     showAlert(result === 'linked' ? '✅ تم ربط Google Drive. الفيديوهات الأكبر من 100 ميجا ستُرفع إليه بجودتها الأصلية.' : '❌ لم يكتمل ربط Google Drive، حاول مرة ثانية من الإعدادات.', result === 'linked' ? 'success' : 'error');
 });
 
+// قناة يوتيوب: لصاحب المنصة فقط، والنشر من السيرفر
+async function refreshYoutubeStatus() {
+    const label = document.getElementById('youtubeStatus');
+    if (!label || !isOwnerUser()) return;
+    let st = {};
+    try {
+        st = await (await fetch('/api/youtube/status', { headers: await authHeaders() })).json();
+    } catch (e) {
+        st = { error: 'تعذر فحص الربط الآن.' };
+    }
+    label.textContent = st.linked ? `✅ متصل — ${st.channel}` : (st.error || st.message ? '❌ ' + (st.error || st.message) : 'غير متصل');
+    document.getElementById('btnYoutubeConnect').textContent = st.linked ? '🔄 تغيير القناة' : '🔗 ربط القناة';
+    document.getElementById('btnYoutubeDisconnect').style.display = st.linked ? '' : 'none';
+}
+
+document.addEventListener('click', async e => {
+    const btn = e.target.closest('#btnYoutubeConnect, #btnYoutubeDisconnect');
+    if (!btn) return;
+    const connect = btn.id === 'btnYoutubeConnect';
+    if (!connect && !confirm('الفيديوهات المجدولة ليوتيوب لن تُنشر بعد فصل القناة. هل تريد الفصل؟')) return;
+    btn.disabled = true;
+    try {
+        const data = await (await fetch('/api/youtube/' + (connect ? 'connect' : 'disconnect'), { method: 'POST', headers: await authHeaders() })).json();
+        if (!data.success) throw new Error(data.message);
+        if (connect) location.href = data.url;
+        else await refreshYoutubeStatus();
+    } catch (err) {
+        document.getElementById('youtubeStatus').textContent = '❌ ' + err.message;
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+document.addEventListener('change', e => {
+    if (e.target.id === 'plat-youtube') document.getElementById('youtubeOptions').style.display = e.target.checked ? '' : 'none';
+});
+
+window.addEventListener('load', () => {
+    const result = new URLSearchParams(location.search).get('youtube');
+    if (!result) return;
+    history.replaceState(null, '', location.pathname);
+    if (result === 'linked') showAlert('✅ تم ربط قناة يوتيوب. الفيديوهات المجدولة ستُنشر من السحابة حتى لو جهازك مقفول.', 'success');
+    else showAlert('❌ ' + escapeHtml(result), 'error');
+});
+
+function youtubeResultText(r, post) {
+    if (!r) return post.status === 'FAILED' ? '❌ لم يُنشر' : '☁️ مجدول';
+    if (!r.success) return '❌ ' + (r.error || 'لم يُنشر');
+    return '✅ تم النشر' + (r.privacy === 'private' ? ' (خاص)' : r.privacy === 'unlisted' ? ' (لمن معه الرابط)' : '');
+}
+
 let localAccountsTimer = null;
 function watchLocalAccounts() {
     if (localAccountsTimer || !isOwnerUser()) return;
+    refreshYoutubeStatus();
     const refresh = () => { if (!document.hidden && isOwnerUser()) localAccountsRequest().catch(() => {}); };
     refresh();
     localAccountsTimer = setInterval(refresh, 30000);
@@ -409,6 +461,7 @@ const customFb = document.getElementById('customFb');
 const customIg = document.getElementById('customIg');
 const customTw = document.getElementById('customTw');
 const customLi = document.getElementById('customLi');
+const customYt = document.getElementById('customYt');
 const counterTw = document.getElementById('counterTw');
 const counterLi = document.getElementById('counterLi');
 const counterFb = document.getElementById('counterFb');
@@ -468,6 +521,7 @@ toggleCustomCaptions.addEventListener('change', () => {
         if (!customIg.value && currentVal) customIg.value = currentVal;
         if (customTw && !customTw.value && currentVal) customTw.value = currentVal;
         if (customLi && !customLi.value && currentVal) customLi.value = currentVal;
+        if (customYt && !customYt.value && currentVal) customYt.value = currentVal;
 
         updateCustomCounters();
     } else {
@@ -722,7 +776,8 @@ captionTabButtons.forEach(btn => {
             'cap-facebook': 'facebook',
             'cap-instagram': 'instagram',
             'cap-twitter': 'twitter',
-            'cap-linkedin': 'linkedin'
+            'cap-linkedin': 'linkedin',
+            'cap-youtube': 'youtube'
         };
         const plat = platMap[target];
         if (plat) {
@@ -738,9 +793,10 @@ function updateCustomCounters() {
     if (counterIg && customIg) counterIg.textContent = `${customIg.value.length} حرف`;
     if (counterTw && customTw) counterTw.textContent = `${customTw.value.length} / 280`;
     if (counterLi && customLi) counterLi.textContent = `${customLi.value.length} حرف`;
+    if (customYt) document.getElementById('counterYt').textContent = `${customYt.value.length} حرف`;
 }
 
-[customFb, customIg, customTw, customLi].filter(Boolean).forEach(textarea => {
+[customFb, customIg, customTw, customLi, customYt].filter(Boolean).forEach(textarea => {
     textarea.addEventListener('input', () => {
         updateCustomCounters();
         updateMockupText();
@@ -793,9 +849,28 @@ mediaInput.addEventListener('change', () => {
     }
 });
 
+// غلاف الفيديو (اختياري)
+const videoCoverGroup = document.getElementById('videoCoverGroup');
+const coverInput = document.getElementById('coverInput');
+const coverPreview = document.getElementById('coverPreview');
+
+function resetVideoCover(show) {
+    coverInput.value = '';
+    coverPreview.style.display = 'none';
+    coverPreview.removeAttribute('src');
+    videoCoverGroup.style.display = show ? 'block' : 'none';
+}
+
+coverInput.addEventListener('change', () => {
+    const file = coverInput.files[0];
+    coverPreview.style.display = file ? 'block' : 'none';
+    if (file) coverPreview.src = URL.createObjectURL(file);
+});
+
 function handleFileSelect(file) {
     selectedMediaFile = file;
     isVideo = file.type.startsWith('video/');
+    resetVideoCover(isVideo);
     selectedMediaUrl = URL.createObjectURL(file);
     croppedImageBlob = null;
 
@@ -956,6 +1031,7 @@ btnRemoveMedia.addEventListener('click', (e) => {
     selectedMediaFile = null;
     selectedMediaUrl = null;
     croppedImageBlob = null;
+    resetVideoCover(false);
     if (cropperInstance) {
         cropperInstance.destroy();
         cropperInstance = null;
@@ -1032,7 +1108,7 @@ postForm.addEventListener('submit', async (e) => {
 
     // تجميع المنصات المختارة
     const selectedPlatforms = [];
-    ['facebook', 'instagram', 'twitter', 'linkedin'].forEach(plat => {
+    ['facebook', 'instagram', 'twitter', 'linkedin', 'youtube'].forEach(plat => {
         const checkbox = document.getElementById(`plat-${plat}`);
         if (checkbox && checkbox.checked) {
             selectedPlatforms.push(plat);
@@ -1041,6 +1117,11 @@ postForm.addEventListener('submit', async (e) => {
 
     if (selectedPlatforms.length === 0) {
         showAlert('يرجى تحديد منصة واحدة على الأقل للنشر!', 'error');
+        return;
+    }
+
+    if (selectedPlatforms.includes('youtube') && (croppedImageBlob || !selectedMediaFile?.type.startsWith('video/'))) {
+        showAlert('⚠️ يوتيوب يقبل الفيديو فقط. أرفق فيديو أو ألغِ اختيار يوتيوب.', 'error');
         return;
     }
 
@@ -1085,7 +1166,7 @@ postForm.addEventListener('submit', async (e) => {
     const customCaptions = isCustom ? {
         facebook: customFb.value.trim(),
         instagram: customIg.value.trim(),
-        ...(isOwnerUser() ? { twitter: customTw.value.trim(), linkedin: customLi.value.trim() } : {})
+        ...(isOwnerUser() ? { twitter: customTw.value.trim(), linkedin: customLi.value.trim(), youtube: customYt.value.trim() } : {})
     } : null;
 
     const selectedRatio = document.querySelector('input[name="aspectRatio"]:checked')?.value || 'auto';
@@ -1115,6 +1196,10 @@ postForm.addEventListener('submit', async (e) => {
     formData.append('facebookPlacements', JSON.stringify(fbPlacements));
     formData.append('instagramPlacements', JSON.stringify(igPlacements));
     formData.append('pageId', selectedPageId);
+    if (selectedPlatforms.includes('youtube')) {
+        formData.append('youtubeTitle', document.getElementById('ytTitle').value.trim());
+        formData.append('youtubePrivacy', document.getElementById('ytPrivacy').value);
+    }
     if (targetAccount && targetAccount.access_token) {
         formData.append('pageAccessToken', targetAccount.access_token);
     }
@@ -1195,6 +1280,15 @@ postForm.addEventListener('submit', async (e) => {
                     onStatus: text => { btnSubmitText.textContent = text + ' — لا تغلق الصفحة'; }
                 });
                 Object.entries(fields).forEach(([k, v]) => formData.append(k, v));
+                if (mediaFile.type.startsWith('video/') && coverInput.files[0]) {
+                    const cover = await window.mediaUpload.upload(coverInput.files[0], {
+                        headers: authHeaders,
+                        cloudinary: userConfig.cloudinary,
+                        forInstagram: false,
+                        onStatus: text => { btnSubmitText.textContent = text.replace('الصورة', 'غلاف الفيديو'); }
+                    });
+                    formData.append('coverUrl', cover.mediaUrl);
+                }
             } catch (e) {
                 console.error(e);
                 showAlert('⚠️ ' + escapeHtml(e.message.replace(/^⚠️\s*/, '')), 'error');
@@ -1239,6 +1333,12 @@ postForm.addEventListener('submit', async (e) => {
                         } else {
                             details.push(`📸 <strong>انستجرام:</strong> ${result.results.instagram.message || result.results.instagram.error}`);
                         }
+                    }
+
+                    const ytResult = result.results.youtube;
+                    if (ytResult) {
+                        if (!ytResult.success) alertType = 'error';
+                        details.push(`▶️ <strong>يوتيوب:</strong> ${escapeHtml(youtubeResultText(ytResult, result.post))}${ytResult.success ? ` — <a href="${escapeHtml(ytResult.url)}" target="_blank" rel="noopener">فتح الفيديو</a>` : ''}`);
                     }
 
                     Object.keys(LOCAL_PLATFORM_LABELS).forEach(p => {
@@ -1821,7 +1921,7 @@ function renderMetaPlanner() {
 
                     const isFb = (post.platforms || []).includes('facebook');
                     const isIg = (post.platforms || []).includes('instagram');
-                    const platformsHtml = `${isFb ? '📘' : ''} ${isIg ? '📸' : ''} ${(post.platforms || []).includes('twitter') ? '𝕏' : ''} ${(post.platforms || []).includes('linkedin') ? '💼' : ''}`;
+                    const platformsHtml = `${isFb ? '📘' : ''} ${isIg ? '📸' : ''} ${(post.platforms || []).includes('twitter') ? '𝕏' : ''} ${(post.platforms || []).includes('linkedin') ? '💼' : ''} ${(post.platforms || []).includes('youtube') ? '▶️' : ''}`;
                     const isPublished = post.status === 'PUBLISHED';
 
                     const chip = document.createElement('div');
@@ -1963,7 +2063,8 @@ function openPostPreviewModal(post) {
 
         let platformsCardsHtml = '';
         const localPlats = (post.platforms || []).filter(p => LOCAL_PLATFORM_LABELS[p]);
-        if (!isFb && !isIg && localPlats.length === 0) {
+        const isYt = (post.platforms || []).includes('youtube');
+        if (!isFb && !isIg && !isYt && localPlats.length === 0) {
             platformsCardsHtml = `
                 <div class="preview-platform-card">
                     <span class="preview-pill-tag none">⚠️ لم يتم تحديد منصة</span>
@@ -1994,6 +2095,19 @@ function openPostPreviewModal(post) {
                     </div>
                 `;
             }
+        }
+
+        if (isYt) {
+            const yt = post.publishResults?.youtube;
+            platformsCardsHtml += `
+                <div class="preview-platform-card">
+                    <span class="platform-badge-title">▶️ يوتيوب:</span>
+                    <div class="preview-tags-list">
+                        <span class="preview-pill-tag feed">${escapeHtml(youtubeResultText(yt, post))}</span>
+                        ${/^https:\/\//.test(yt?.url || '') ? `<a href="${escapeHtml(yt.url)}" target="_blank" rel="noopener">فتح الفيديو</a>` : ''}
+                    </div>
+                </div>
+            `;
         }
 
         localPlats.forEach(p => {
@@ -2260,7 +2374,7 @@ function openEditPostModal(post) {
             if (editIgStory) editIgStory.closest('.edit-placement-pill')?.classList.toggle('active-story', editIgStory.checked);
         }
 
-        [['editPlatTwitter', 'editCardTwitter', 'twitter'], ['editPlatLinkedin', 'editCardLinkedin', 'linkedin']].forEach(([inputId, cardId, plat]) => {
+        [['editPlatTwitter', 'editCardTwitter', 'twitter'], ['editPlatLinkedin', 'editCardLinkedin', 'linkedin'], ['editPlatYoutube', 'editCardYoutube', 'youtube']].forEach(([inputId, cardId, plat]) => {
             const input = document.getElementById(inputId);
             const card = document.getElementById(cardId);
             if (!input || !card) return;
@@ -2272,6 +2386,9 @@ function openEditPostModal(post) {
             input.onchange = paint;
             paint();
         });
+
+        const editYtTitle = document.getElementById('editYtTitle');
+        if (editYtTitle) editYtTitle.value = post.youtube?.title || '';
 
         updateEditPlatVisuals();
 
@@ -2375,6 +2492,7 @@ if (btnSaveEditedPost) {
             if (editPlatIg && editPlatIg.checked) newPlatforms.push('instagram');
             if (document.getElementById('editPlatTwitter')?.checked) newPlatforms.push('twitter');
             if (document.getElementById('editPlatLinkedin')?.checked) newPlatforms.push('linkedin');
+            if (document.getElementById('editPlatYoutube')?.checked) newPlatforms.push('youtube');
 
             newFbPlacements = [];
             if (editFbFeed && editFbFeed.checked) newFbPlacements.push('feed');
@@ -2416,6 +2534,7 @@ if (btnSaveEditedPost) {
                 payload.platforms = newPlatforms;
                 payload.facebookPlacements = newFbPlacements;
                 payload.instagramPlacements = newIgPlacements;
+                if (newPlatforms.includes('youtube')) payload.youtubeTitle = document.getElementById('editYtTitle').value.trim();
             }
 
             const res = await fetch(`/api/scheduled/${id}`, {

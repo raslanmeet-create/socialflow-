@@ -13,7 +13,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="vendor/cropper.min.css">
-    <link rel="stylesheet" href="style.css?v=v_1798491665355">
+    <link rel="stylesheet" href="style.css?v=v_1798763114322">
     <!-- مكتبة Supabase للواجهة الأمامية -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -272,6 +272,18 @@
                                 </label>
                                 <div class="placement-pills-row"><span class="format-hint">💻 ينشر من جهازك</span></div>
                             </div>
+
+                            <div class="platform-column-box owner-only-platform" id="box-youtube" style="display: none;">
+                                <label class="platform-chip" for="plat-youtube">
+                                    <input type="checkbox" id="plat-youtube" value="youtube">
+                                    <div class="chip-content youtube">
+                                        <span class="icon">▶️</span>
+                                        <span class="name">YouTube</span>
+                                        <span class="check-icon">✓</span>
+                                    </div>
+                                </label>
+                                <div class="placement-pills-row"><span class="format-hint">☁️ ينشر من السحابة (فيديو فقط)</span></div>
+                            </div>
                         </div>
                     </div>
 
@@ -294,6 +306,28 @@
                                 <button type="button" class="btn-manage-pages" data-local-action="off">إيقاف</button>
                             </div>
                             <span class="format-hint" id="localBotSeen"></span>
+                        </div>
+                    </div>
+
+                    <!-- قناة يوتيوب (لصاحب المنصة فقط) -->
+                    <div class="form-group owner-only-platform" id="youtubeBox" style="display: none;">
+                        <label class="section-label">قناة يوتيوب (تنشر من السحابة حتى لو جهازك مقفول):</label>
+                        <div class="local-accounts">
+                            <div class="local-account-row">
+                                <strong>▶️ يوتيوب</strong>
+                                <span class="local-account-status" id="youtubeStatus">جاري الفحص...</span>
+                                <button type="button" class="btn-manage-pages" id="btnYoutubeConnect">🔗 ربط القناة</button>
+                                <button type="button" class="btn-manage-pages" id="btnYoutubeDisconnect" style="display: none;">فصل</button>
+                            </div>
+                            <div class="local-account-row" id="youtubeOptions" style="display: none;">
+                                <input type="text" id="ytTitle" class="form-select" maxlength="100" aria-label="عنوان الفيديو على يوتيوب" placeholder="عنوان الفيديو (لو فاضي: أول سطر من النص)">
+                                <select id="ytPrivacy" class="form-select" aria-label="من يشاهد الفيديو">
+                                    <option value="public">عام للجميع</option>
+                                    <option value="unlisted">لمن معه الرابط</option>
+                                    <option value="private">خاص بي</option>
+                                </select>
+                                <span class="format-hint">نص المنشور يكون وصف الفيديو. الفيديو يُرفع على أنه غير مخصص للأطفال.</span>
+                            </div>
                         </div>
                     </div>
 
@@ -323,6 +357,7 @@
                                 <button type="button" class="caption-tab-btn" data-target="cap-instagram">📸 انستجرام</button>
                                 <button type="button" class="caption-tab-btn owner-only-platform" data-target="cap-twitter" style="display: none;">𝕏 تويتر</button>
                                 <button type="button" class="caption-tab-btn owner-only-platform" data-target="cap-linkedin" style="display: none;">💼 لينكدإن</button>
+                                <button type="button" class="caption-tab-btn owner-only-platform" data-target="cap-youtube" style="display: none;">▶️ يوتيوب</button>
                             </div>
 
                             <div class="caption-pane active" id="pane-cap-facebook">
@@ -355,6 +390,14 @@
                                     <span id="counterLi" class="char-counter">0 حرف</span>
                                 </div>
                                 <textarea id="customLi" rows="4" placeholder="اكتب نص لينكدإن..."></textarea>
+                            </div>
+
+                            <div class="caption-pane" id="pane-cap-youtube" style="display: none;">
+                                <div class="label-with-counter">
+                                    <span class="format-hint">وصف الفيديو على يوتيوب:</span>
+                                    <span id="counterYt" class="char-counter">0 حرف</span>
+                                </div>
+                                <textarea id="customYt" rows="4" placeholder="اكتب وصف الفيديو..."></textarea>
                             </div>
                         </div>
                     </div>
@@ -456,6 +499,14 @@
                                 <div id="previewMediaWrapper"></div>
                                 <button type="button" class="btn-remove-media" id="btnRemoveMedia" title="حذف الملف">✕ إزالة الملف</button>
                             </div>
+                        </div>
+
+                        <!-- غلاف الفيديو (اختياري) -->
+                        <div id="videoCoverGroup" style="display: none; margin-top: 12px;">
+                            <label for="coverInput">🖼️ غلاف الفيديو (اختياري):</label>
+                            <input type="file" id="coverInput" accept="image/png, image/jpeg, image/webp">
+                            <span class="format-hint">صورة 1080×1920 (9:16). تظهر غلافًا للريل على فيسبوك وإنستجرام.</span>
+                            <img id="coverPreview" alt="معاينة غلاف الفيديو" style="display: none; width: 90px; border-radius: 8px; margin-top: 8px;">
                         </div>
 
                         <!-- استوديو تحريك وضبط أبعاد الصورة التفاعلي مثل ميتا تماماً -->
@@ -2447,6 +2498,18 @@ https://www.facebook.com/.../posts/..." required></textarea>
                                 </div>
                             </label>
                         </div>
+
+                        <div class="edit-platform-card owner-only-platform" id="editCardYoutube" style="display: none;">
+                            <label class="edit-platform-header" for="editPlatYoutube">
+                                <input type="checkbox" id="editPlatYoutube" value="youtube">
+                                <div class="edit-platform-brand youtube">
+                                    <span class="icon">▶️</span>
+                                    <span class="name">YouTube</span>
+                                    <span class="check-mark">✓</span>
+                                </div>
+                            </label>
+                            <input type="text" id="editYtTitle" class="form-select" maxlength="100" aria-label="عنوان الفيديو على يوتيوب" placeholder="عنوان الفيديو">
+                        </div>
                     </div>
                 </div>
 
@@ -2679,7 +2742,7 @@ https://www.facebook.com/.../posts/..." required></textarea>
 
     <script src="vendor/cropper.min.js"></script>
     <script src="video-upload.js?v=v_1798325368"></script>
-    <script src="app.js?v=v_1798491665355"></script>
+    <script src="app.js?v=v_1798763114322"></script>
     <p style="text-align:center;margin:24px 0;font-size:13px;"><a href="/privacy.html" style="color:inherit;">سياسة الخصوصية</a></p>
 </body>
 </html>

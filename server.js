@@ -11,6 +11,7 @@ const { detectGender } = require('./gender_detector');
 const { createChatbot } = require('./chatbot');
 const localSocial = require('./local_social_auth');
 const { createDrive, DriveError, idFromUrl } = require('./drive_storage');
+const { createYouTube, YouTubeError, wantsYouTube, validateYouTubePost, signYouTubePost } = require('./youtube_channel');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -51,6 +52,31 @@ const drive = createDrive({ supabase: supabaseAdmin, secret: SUPABASE_SERVICE_RO
 const driveMessage = e => (e instanceof DriveError ? e.message : 'تعذر الوصول إلى Google Drive، حاول مرة ثانية.');
 const LOGIN_AGAIN = 'انتهت جلسة الدخول، سجّل الدخول من جديد.';
 
+// قناة يوتيوب: لصاحب المنصة فقط، والنشر من السيرفر. رابط الرجوع هو نفسه المسجل في Google لـ Drive
+const youtube = createYouTube({ supabase: supabaseAdmin, secret: SUPABASE_SERVICE_ROLE_KEY, redirectUri: 'https://agent.raslans.net/api/drive/callback', getApp: drive.app });
+const YOUTUBE_FORBIDDEN = 'النشر على يوتيوب متاح لصاحب المنصة فقط. لو أنت صاحبها، سجّل الدخول من جديد.';
+app.all('/api/youtube/:action', async (req, res) => {
+    const user = (await isOwnerRequest(req)) ? await sessionUser(req) : null;
+    if (!user) return res.status(403).json({ success: false, message: YOUTUBE_FORBIDDEN });
+    try {
+        const route = req.method + ' ' + req.params.action;
+        if (route === 'GET status') return res.json({ success: true, ...(await youtube.status(user.id)) });
+        if (route === 'POST connect') {
+            const { url, nonce } = await youtube.authUrl(user.id);
+            res.setHeader('Set-Cookie', `sf_drive=${nonce}; Path=/api/drive; Max-Age=600; HttpOnly; Secure; SameSite=Lax`);
+            return res.json({ success: true, url });
+        }
+        if (route === 'POST disconnect') {
+            await youtube.unlink(user.id);
+            return res.json({ success: true, linked: false });
+        }
+        res.status(404).json({ success: false, message: 'طلب غير صحيح.' });
+    } catch (e) {
+        console.error('youtube:', e.message);
+        res.status(500).json({ success: false, message: e instanceof YouTubeError || e instanceof DriveError ? e.message : 'تعذر الوصول إلى يوتيوب، حاول مرة ثانية.' });
+    }
+});
+
 app.get('/api/drive/status', async (req, res) => {
     const user = await sessionUser(req);
     if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
@@ -70,6 +96,19 @@ app.post('/api/drive/connect', async (req, res) => {
 });
 app.get('/api/drive/callback', async (req, res) => {
     const nonce = (String(req.headers.cookie || '').match(/(?:^|;\s*)sf_drive=([0-9a-f]+)/) || [])[1];
+    if (youtube.isState(req.query.state)) {
+        let outcome = 'linked';
+        try {
+            const owner = youtube.userFromState(req.query.state, nonce);
+            if (!owner || !req.query.code) throw new YouTubeError('لم يكتمل ربط قناة يوتيوب.');
+            await youtube.link(owner, String(req.query.code));
+        } catch (e) {
+            console.error('youtube callback:', e.message);
+            outcome = e instanceof YouTubeError ? e.message : 'لم يكتمل ربط قناة يوتيوب، حاول مرة ثانية.';
+        }
+        res.setHeader('Set-Cookie', 'sf_drive=; Path=/api/drive; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+        return res.redirect('/?youtube=' + encodeURIComponent(outcome));
+    }
     const userId = drive.userFromState(req.query.state, nonce);
     let result = 'linked';
     try {
@@ -4515,6 +4554,11 @@ function isOwnUploadedMedia(url, type, cloudName) {
     return Boolean(m) && m[1] === cloudName && String(type || '').startsWith(m[2] + '/');
 }
 
+// رابط غلاف الفيديو بصيغة JPG، وهي الصيغة الوحيدة التي يقبلها إنستجرام للغلاف
+function coverJpegUrl(post) {
+    return post.coverUrl ? post.coverUrl.replace('/image/upload/', '/image/upload/f_jpg,q_90/') : null;
+}
+
 // توقيع رفع مباشر من المتصفح إلى Cloudinary، لأن Vercel لا يستقبل أكثر من 4.5 ميجا
 app.post('/api/media/sign', async (req, res) => {
     try {
@@ -4618,10 +4662,24 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         if (hasLocalPlatforms && !(await isOwnerRequest(req))) {
             return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
         }
+        const hasYouTube = wantsYouTube(parsedPlatforms);
+        if (hasYouTube && !(await isOwnerRequest(req))) {
+            return res.status(403).json({ success: false, message: YOUTUBE_FORBIDDEN });
+        }
         let parsedCustomCaptions = null;
         try {
             if (customCaptions) parsedCustomCaptions = JSON.parse(customCaptions);
         } catch {}
+        const youtubeOptions = hasYouTube ? { title: String(req.body.youtubeTitle || '').trim(), privacy: String(req.body.youtubePrivacy || 'public') } : undefined;
+        if (hasYouTube) {
+            const attached = (req.files || []).find(f => f.fieldname === 'media');
+            const youtubeError = validateYouTubePost({
+                platforms: parsedPlatforms, content, customCaptions: parsedCustomCaptions, youtube: youtubeOptions,
+                mediaUrl: (attached || req.body.mediaUrl || req.body.mediaDriveId) ? 'pending' : null,
+                mediaType: attached ? attached.mimetype : (req.body.mediaDriveId ? 'video/mp4' : req.body.mediaType)
+            });
+            if (youtubeError) return res.status(400).json({ success: false, message: youtubeError });
+        }
 
         let parsedFbPlacements = ['feed'];
         if (facebookPlacements) {
@@ -4701,7 +4759,8 @@ app.post('/api/publish', upload.any(), async (req, res) => {
                 mediaHeight = Number(req.body.mediaHeight) || null;
             }
         }
-        const cloudinaryUrls = [directMediaUrl, instagramMediaUrl].filter(u => u && !(idFromUrl(u) && (req.body.mediaDriveId || req.body.instagramDriveId)));
+        const coverUrl = req.body.coverUrl || null; // غلاف الفيديو (اختياري)
+        const cloudinaryUrls = [directMediaUrl, instagramMediaUrl, coverUrl].filter(u => u && !(idFromUrl(u) && (req.body.mediaDriveId || req.body.instagramDriveId)));
         if (mainMediaFile || cloudinaryUrls.length > 0 || commentFiles.length > 0) {
             const customCloudinary = await resolveCloudinary(userCloudinary, userId);
 
@@ -4713,12 +4772,14 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             }
 
             if (cloudinaryUrls.length > 0) {
-                if (!cloudinaryUrls.every(u => isOwnUploadedMedia(u, u === directMediaUrl ? directMediaType : 'video/mp4', customCloudinary.cloudName))) {
+                if (!cloudinaryUrls.every(u => isOwnUploadedMedia(u, u === coverUrl ? 'image/jpeg' : (u === directMediaUrl ? directMediaType : 'video/mp4'), customCloudinary.cloudName))) {
                     return res.status(400).json({ success: false, message: 'رابط الوسائط غير صالح، ارفع الملف من جديد.' });
                 }
-                cloudUrl = directMediaUrl;
-                mediaWidth = Number(req.body.mediaWidth) || null;
-                mediaHeight = Number(req.body.mediaHeight) || null;
+                if (directMediaUrl) {
+                    cloudUrl = directMediaUrl;
+                    mediaWidth = Number(req.body.mediaWidth) || null;
+                    mediaHeight = Number(req.body.mediaHeight) || null;
+                }
             }
 
             // رفع الميديا الرئيسية للبوست
@@ -4782,6 +4843,7 @@ app.post('/api/publish', upload.any(), async (req, res) => {
             mediaPath: null,
             mediaUrl: cloudUrl,
             instagramMediaUrl,
+            coverUrl,
             mediaWidth,
             mediaHeight,
             mediaType: mainMediaFile ? mainMediaFile.mimetype : directMediaType,
@@ -4799,6 +4861,10 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         };
 
         if (hasLocalPlatforms) postData.localSignature = localSocial.signLocalPost(postData, SUPABASE_SERVICE_ROLE_KEY);
+        if (hasYouTube) {
+            postData.youtube = youtubeOptions;
+            postData.youtubeSignature = signYouTubePost(postData, SUPABASE_SERVICE_ROLE_KEY);
+        }
 
         // إذا كان المنشور مجدولاً:
         if (isScheduled === 'true' || isScheduled === true) {
@@ -4944,6 +5010,19 @@ app.put('/api/scheduled/:id', async (req, res) => {
             });
             if (localError) return res.status(400).json({ success: false, message: localError });
         }
+        const touchesYouTube = wantsYouTube(post.platforms) || wantsYouTube(nextPlatforms);
+        const nextYouTube = req.body.youtubeTitle !== undefined ? { ...post.youtube, title: String(req.body.youtubeTitle).trim() } : post.youtube;
+        if (touchesYouTube) {
+            if (!(await isOwnerRequest(req))) return res.status(403).json({ success: false, message: YOUTUBE_FORBIDDEN });
+            const youtubeError = post.status === 'PENDING' && validateYouTubePost({
+                ...post,
+                platforms: Array.isArray(nextPlatforms) ? nextPlatforms : post.platforms,
+                content: content !== undefined ? content : post.content,
+                customCaptions: customCaptions !== undefined ? customCaptions : post.customCaptions,
+                youtube: nextYouTube
+            });
+            if (youtubeError) return res.status(400).json({ success: false, message: youtubeError });
+        }
 
         if (content !== undefined) post.content = content;
         if (customCaptions !== undefined) post.customCaptions = customCaptions;
@@ -5034,6 +5113,10 @@ app.put('/api/scheduled/:id', async (req, res) => {
         }
 
         if (touchesLocal) post.localSignature = localSocial.signLocalPost(post, SUPABASE_SERVICE_ROLE_KEY);
+        if (touchesYouTube) {
+            post.youtube = nextYouTube;
+            post.youtubeSignature = signYouTubePost(post, SUPABASE_SERVICE_ROLE_KEY);
+        }
 
         await saveScheduledPosts(posts);
 
@@ -5117,6 +5200,9 @@ app.post('/api/scheduled/repeat', async (req, res) => {
 
         if (localSocial.localPlatformsOf(basePost.platforms).length > 0 && !(await isOwnerRequest(req))) {
             return res.status(403).json({ success: false, message: LOCAL_FORBIDDEN });
+        }
+        if (wantsYouTube(basePost.platforms) && !(await isOwnerRequest(req))) {
+            return res.status(403).json({ success: false, message: YOUTUBE_FORBIDDEN });
         }
 
         for (const id of [basePost.mediaUrl, basePost.instagramMediaUrl].map(idFromUrl).filter(Boolean)) {
@@ -5534,7 +5620,17 @@ async function executePublish(post) {
     }
 
     };
-    await Promise.all([publishFacebook(), publishInstagram()]);
+    // يوتيوب: من السيرفر مباشرة، بدون جهاز صاحب المنصة
+    const publishYouTube = async () => {
+        if (!wantsYouTube(post.platforms)) return;
+        try {
+            results.youtube = await youtube.publish(post, deadline);
+        } catch (err) {
+            console.error('[YouTube]', err.message);
+            results.youtube = { success: false, error: err instanceof YouTubeError || err instanceof DriveError ? err.message : 'تعذر رفع الفيديو على يوتيوب.' };
+        }
+    };
+    await Promise.all([publishFacebook(), publishInstagram(), publishYouTube()]);
 
     // 3. X ولينكدإن: ينشرهما البوت على جهاز صاحب الموقع (local_social_worker.js) بعد هذه الخطوة
     for (const p of localSocial.localPlatformsOf(post.platforms)) {
@@ -5615,15 +5711,21 @@ async function publishToFacebookPage(pageId, token, post, caption) {
 
     // حالة 2: يوجد فيديو سحابي (Cloudinary) أو محلي
     if (post.mediaUrl && post.mediaType && post.mediaType.startsWith('video/')) {
-        const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/videos`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                file_url: post.mediaUrl,
-                description: textCaption,
-                access_token: token
-            })
-        });
+        const form = new FormData();
+        form.append('file_url', post.mediaUrl);
+        form.append('description', textCaption);
+        form.append('access_token', token);
+        if (post.coverUrl) {
+            // تعذر تحميل الغلاف لا يوقف نشر الفيديو
+            try {
+                const cover = await fetch(coverJpegUrl(post));
+                if (!cover.ok) throw new Error('HTTP ' + cover.status);
+                form.append('thumb', await cover.blob(), 'cover.jpg');
+            } catch (e) {
+                console.warn('[Facebook Cover] نُشر الفيديو بدون غلاف:', e.message);
+            }
+        }
+        const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/videos`, { method: 'POST', body: form });
         const data = await res.json();
         if (data.error) throw new Error(data.error.message);
         // رقم الفيديو غير رقم البوست، والبوت يحتاج رقم البوست للمشاركة في الجروبات
@@ -5677,6 +5779,7 @@ async function publishToInstagram(igUserId, token, post, caption, deadline) {
     if (isVideo) {
         containerParams.append('media_type', 'REELS');
         containerParams.append('video_url', post.instagramMediaUrl || post.mediaUrl);
+        if (post.coverUrl) containerParams.append('cover_url', coverJpegUrl(post));
     } else {
         // حماية الصورة الذكية: ضبط النسبة لتكون مقبولة 100% من انستجرام (بين 0.8 و 1.91)
         const safeImageUrl = getInstagramSafeImageUrl(post.mediaUrl, post.mediaWidth, post.mediaHeight, post.aspectRatio);

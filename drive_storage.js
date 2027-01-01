@@ -260,7 +260,7 @@ function createDrive({ supabase, secret, redirectUri }) {
         }
     }
 
-    return { remove, access, authUrl, userFromState, link, unlink, status, uploadSession, publish, cleanup, saveApp: a => write(APP_FILE, a), _seal: seal, _open: open };
+    return { remove, access, authUrl, userFromState, link, unlink, status, uploadSession, publish, cleanup, app, saveApp: a => write(APP_FILE, a), _seal: seal, _open: open };
 }
 
 module.exports = { stillNeedsFile, createDrive, DriveError, publicUrl, idFromUrl };

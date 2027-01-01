@@ -659,6 +659,7 @@ body {
 .platform-chip input:checked + .chip-content.facebook { border-color: var(--fb-color); box-shadow: 0 0 12px rgba(24, 119, 242, 0.2); }
 .platform-chip input:checked + .chip-content.instagram { border-color: #e6683c; box-shadow: 0 0 12px rgba(220, 39, 67, 0.2); }
 .platform-chip input:checked + .chip-content.twitter { border-color: var(--x-color); box-shadow: 0 0 12px rgba(255, 255, 255, 0.2); }
+.platform-chip input:checked + .chip-content.youtube { border-color: #ff0033; box-shadow: 0 0 12px rgba(255, 0, 51, 0.2); }
 .platform-chip input:checked + .chip-content.linkedin { border-color: var(--li-color); box-shadow: 0 0 12px rgba(10, 102, 194, 0.2); }
 
 /* تنسيق خيارات طريقة النشر (بوست / ستوري / كلاهما) */
@@ -8572,6 +8573,7 @@ textarea:focus {
 
 /* X ولينكدإن في نافذة التعديل */
 .edit-platform-header input:checked + .edit-platform-brand.twitter,
+.edit-platform-header input:checked + .edit-platform-brand.youtube,
 .edit-platform-header input:checked + .edit-platform-brand.linkedin {
     background: rgba(10, 102, 194, 0.15);
     border-color: var(--li-color);
