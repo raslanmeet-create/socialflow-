@@ -1535,7 +1535,35 @@ async function scanPageGroups(pageCfg) {
     }
 }
 
+// نافذة Chrome عادية بملف البوت الشخصي: صاحب الحساب يسجّل دخوله بنفسه ويقفلها
+function openLoginWindow(timeoutMs = 10 * 60 * 1000) {
+    return new Promise((resolve, reject) => {
+        const child = require('child_process').spawn(CHROME_PATH, [
+            `--user-data-dir=${SESSION_DIR}`, '--no-first-run', '--no-default-browser-check',
+            '--disable-background-mode', '--hide-crash-restore-bubble', '--start-maximized', '--new-window', 'https://www.facebook.com/login'
+        ], { stdio: 'ignore' });
+        const timer = setTimeout(() => child.kill(), timeoutMs);
+        child.on('error', e => { clearTimeout(timer); reject(e); });
+        child.on('exit', () => { clearTimeout(timer); setTimeout(resolve, 2000); });
+    });
+}
+
+// هل ملف البوت الشخصي مسجّل دخول فيسبوك؟
+async function isFacebookLoggedIn() {
+    const puppeteer = await getPuppeteer();
+    const browser = await puppeteer.launch({ executablePath: CHROME_PATH, userDataDir: SESSION_DIR, headless: 'new', args: ['--disable-notifications'] });
+    try {
+        const page = await browser.newPage();
+        await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 35000 });
+        return (await page.cookies('https://www.facebook.com')).some(c => c.name === 'c_user' && c.value);
+    } finally {
+        await browser.close().catch(() => {});
+    }
+}
+
 module.exports = {
+    openLoginWindow,
+    isFacebookLoggedIn,
     generateGroupCaption,
     shareToGroups,
     scanPageGroups,

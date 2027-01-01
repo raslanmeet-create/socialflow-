@@ -1,4 +1,4 @@
-const { shareToGroups, scanPageGroups, sendTelegramAlert, abortCurrentSharing } = require('./fb_auto_worker');
+const { shareToGroups, scanPageGroups, openLoginWindow, isFacebookLoggedIn, sendTelegramAlert, abortCurrentSharing } = require('./fb_auto_worker');
 const boosterService = require('./booster_service');
 const fs = require('fs');
 const path = require('path');
@@ -459,6 +459,7 @@ function getSupabaseForBot() {
 }
 
 let pendingGroupScans = [];
+let pendingBotLogin = null; // حساب طلب من الموقع فتح نافذة دخول فيسبوك
 let lastBotHeartbeatAt = 0;
 
 // تيليجرام الصفحة: الخاص بيها لو اتحدد في الموقع، وإلا تيليجرام الحساب، وإلا تيليجرام الجهاز (null)
@@ -555,6 +556,8 @@ async function syncGroupShareSettingsFromSite() {
 
         for (const acc of accounts) {
             const share = acc.auto_reply_config.group_share;
+            const login = share.botLogin;
+            if (login?.status === 'requested' && Date.now() - new Date(login.requestedAt).getTime() < 10 * 60 * 1000) pendingBotLogin = acc.id;
             const enabledIds = new Set((share.enabledPageIds || []).map(String));
             const pageGroups = share.pageGroups || {};
             const scanReq = share.scanRequests || {};
@@ -621,6 +624,38 @@ async function syncGroupShareSettingsFromSite() {
     }
 }
 
+async function saveGroupShare(userId, change) {
+    const sb = getSupabaseForBot();
+    if (!sb) return;
+    const { data } = await sb.from('user_profiles').select('auto_reply_config').eq('id', userId).maybeSingle();
+    const cfg = data?.auto_reply_config;
+    if (!cfg?.group_share) return;
+    change(cfg.group_share);
+    await sb.from('user_profiles').update({ auto_reply_config: cfg }).eq('id', userId);
+}
+
+// زر "تسجيل دخول البوت" في الموقع: نفتح النافذة هنا، ولما تتقفل نتأكد من الدخول ونطلب قراءة الجروبات
+async function runBotLogin() {
+    const userId = pendingBotLogin;
+    pendingBotLogin = null;
+    const setStatus = status => saveGroupShare(userId, s => { s.botLogin = { ...s.botLogin, status, at: new Date().toISOString() }; });
+    try {
+        console.log('🔑 [Bot Login] فتح نافذة دخول فيسبوك بطلب من الموقع...');
+        await setStatus('open');
+        await openLoginWindow();
+        const ok = await isFacebookLoggedIn();
+        console.log(ok ? '✅ [Bot Login] البوت مسجّل دخول فيسبوك.' : '⚠️ [Bot Login] النافذة اتقفلت من غير تسجيل دخول.');
+        await saveGroupShare(userId, s => {
+            const at = new Date().toISOString();
+            s.botLogin = { ...s.botLogin, status: ok ? 'done' : 'not_logged_in', at };
+            if (ok) s.scanRequests = { ...s.scanRequests, ...Object.fromEntries((s.enabledPageIds || []).map(id => [String(id), at])) };
+        });
+    } catch (e) {
+        console.error('[Bot Login]', e.message);
+        await setStatus('failed').catch(() => {});
+    }
+}
+
 // تشغيل فحص الجروبات المطلوب ورفع القائمة للموقع
 async function runPendingGroupScans() {
     if (pendingGroupScans.length === 0) return;
@@ -658,7 +693,7 @@ async function runPendingGroupScans() {
     } else {
         console.warn(`⚠️ [Group Scan] ${job.page.name}: فشل الفحص (${result.error}).`);
         if (result.error === 'NOT_LOGGED_IN') {
-            await sendTelegramAlert(`⚠️ <b>بوت الجروبات مش مسجّل دخول فيسبوك</b>\nمش قادر أقرا جروبات صفحة ${job.page.name}.\nشغّل login_bot.bat وادخل بالحساب اللي بيدير الصفحة.`);
+            await sendTelegramAlert(`⚠️ <b>بوت الجروبات مش مسجّل دخول فيسبوك</b>\nمش قادر أقرا جروبات صفحة ${job.page.name}.\nمن الموقع: النشر في الجروبات ← تسجيل دخول البوت، وادخل بالحساب اللي بيدير الصفحة.`);
         }
     }
 }
@@ -667,6 +702,11 @@ async function runPendingGroupScans() {
 async function checkAndSharePendingPosts() {
     if (isProcessing) return;
     await syncGroupShareSettingsFromSite();
+    if (pendingBotLogin) {
+        isProcessing = true;
+        try { await runBotLogin(); } finally { isProcessing = false; }
+        return;
+    }
     if (pendingGroupScans.length > 0) {
         isProcessing = true;
         try { while (pendingGroupScans.length > 0) await runPendingGroupScans(); } finally { isProcessing = false; }
@@ -699,6 +739,8 @@ async function checkAndSharePendingPosts() {
             // منشور X أو لينكدإن أو انستجرام فقط: لا يوجد بوست فيسبوك يُشارك في الجروبات
             if (Array.isArray(p.platforms) && p.platforms.length > 0 && !p.platforms.includes('facebook')) return false;
             if (!enabledPageIds.has(String(p.pageId || ''))) return false;
+            // ستوري فقط: لا يوجد بوست على الصفحة يُشارك في الجروبات
+            if (Array.isArray(p.facebookPlacements) && p.facebookPlacements.length > 0 && !p.facebookPlacements.includes('feed')) return false;
             const postTime = new Date(p.publishedAt || p.createdAt || 0).getTime();
             const isRecent = (now - postTime) < MAX_POST_AGE_MS;
 

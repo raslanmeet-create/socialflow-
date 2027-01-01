@@ -5042,6 +5042,42 @@ function groupShareScanPending(p) {
     return p.scanRequestedAt && new Date(p.scanRequestedAt) > new Date(p.scannedAt);
 }
 
+// حالة نافذة دخول البوت: الطلب أو النافذة المفتوحة ليهم مدة، وبعدها الزر يرجع شغال
+function gsLoginActive() {
+    const l = groupShareMeta.botLogin;
+    if (!l) return null;
+    if (l.status === 'requested' && Date.now() - new Date(l.requestedAt) < 10 * 60 * 1000) return 'requested';
+    if (l.status === 'open' && Date.now() - new Date(l.at) < 12 * 60 * 1000) return 'open';
+    return null;
+}
+
+async function requestBotLogin() {
+    const btn = document.getElementById('btnBotLogin');
+    if (btn) btn.disabled = true;
+    try {
+        const data = await (await fetch('/api/group-share/bot-login', { method: 'POST', headers: await authHeaders() })).json();
+        if (!data.success) throw new Error(data.message);
+        groupShareMeta.botLogin = { status: 'requested', requestedAt: new Date().toISOString() };
+    } catch (e) {
+        groupShareMeta.botLogin = { status: 'error', message: e.message };
+    }
+    gsRenderTabs();
+    if (gsLoginActive()) { clearTimeout(groupSharePollTimer); groupSharePollTimer = setTimeout(loadGroupSharePagesUI, 10000); }
+}
+window.requestBotLogin = requestBotLogin;
+
+function gsLoginText() {
+    const active = gsLoginActive();
+    if (active === 'requested') return '⏳ نافذة فيسبوك هتفتح على الجهاز اللي عليه البوت خلال دقيقة...';
+    if (active === 'open') return '🔓 النافذة مفتوحة على الجهاز: سجّل دخول بحساب أدمن الصفحة، وبعدين اقفل النافذة.';
+    const l = groupShareMeta.botLogin;
+    if (l?.status === 'done') return `✅ البوت مسجّل دخول · ${new Date(l.at).toLocaleString('ar-EG')}`;
+    if (l?.status === 'not_logged_in') return '⚠️ النافذة اتقفلت من غير تسجيل دخول. دوس الزر وجرّب تاني.';
+    if (l?.status === 'failed') return '⚠️ البوت ماقدرش يفتح النافذة. دوس الزر وجرّب تاني.';
+    if (l?.status === 'error') return '⚠️ ' + l.message;
+    return '';
+}
+
 function gsFindPage(pid) { return groupSharePagesData.find(p => String(p.id) === String(pid)); }
 
 function gsRenderBotStatus() {
@@ -5102,7 +5138,7 @@ function gsRenderTabs() {
     const selected = new Set(p.selectedGroups || []);
     let status;
     if (pending) status = '⏳ البوت اللي على جهازك بيقرا الجروبات اللي الصفحة منضمة ليها... (أقل من دقيقة لو الجهاز شغال)';
-    else if (p.scanError === 'NOT_LOGGED_IN') status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. شغّل login_bot.bat من فولدر المشروع وسجّل دخول، وبعدين دوس تحديث.';
+    else if (p.scanError === 'NOT_LOGGED_IN') status = '⚠️ البوت مش مسجّل دخول فيسبوك على الجهاز. دوس «تسجيل دخول البوت»، والجروبات هتتحدّث لوحدها بعد الدخول.';
     else if (p.scanError === 'NO_GROUPS_JOINED') status = 'ℹ️ فيسبوك لسه مش معتبر الصفحة دي منضمة لأي جروب. لو لسه منضم، استنى كام دقيقة لحد ما خيار «مشاركة في مجموعة» يظهر، ودوس تحديث.';
     else if (p.scanError === 'NO_POST_TO_SHARE') status = 'ℹ️ مالقيتش بوست على الصفحة أفتح منه المشاركة. انشر بوست واحد على الأقل، وبعدين دوس تحديث.';
     else if (p.scanError) status = '⚠️ تعذر قراءة الجروبات آخر مرة. دوس تحديث تاني.';
@@ -5149,6 +5185,8 @@ function gsRenderTabs() {
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px;">
                 <span style="flex: 1; min-width: 200px;">${status}</span>
                 <button type="button" class="btn-secondary" style="padding: 5px 12px; font-size: 12px;" onclick="requestGroupShareScan('${pid}')" ${pending ? 'disabled' : ''}>🔄 تحديث قائمة الجروبات</button>
+                <button type="button" id="btnBotLogin" class="btn-secondary" style="padding: 5px 12px; font-size: 12px;" onclick="requestBotLogin()" ${gsLoginActive() ? 'disabled' : ''}>🔑 تسجيل دخول البوت</button>
+                <span style="flex-basis: 100%;" role="status">${escapeHtml(gsLoginText())}</span>
             </div>
             ${avail.length ? `
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px;">
@@ -5335,7 +5373,7 @@ async function loadGroupSharePagesUI() {
             if (o && o._dirtyCaption) { p.captionMode = o.captionMode; p._dirtyCaption = true; }
             return p;
         });
-        groupShareMeta = { botSeenAt: data.botSeenAt || null, accountTelegramSet: data.accountTelegramSet === true };
+        groupShareMeta = { botSeenAt: data.botSeenAt || null, botLogin: data.botLogin || null, accountTelegramSet: data.accountTelegramSet === true };
         const countInput = document.getElementById('groupShareCountInput');
         if (countInput && document.activeElement !== countInput) countInput.value = data.groupsPerPost || 8;
         const showBrowser = document.getElementById('groupShareShowBrowser');
@@ -5344,7 +5382,7 @@ async function loadGroupSharePagesUI() {
 
         clearTimeout(groupSharePollTimer);
         const section = document.getElementById('telegramGroupsSection');
-        if (groupSharePagesData.some(groupShareScanPending) && section && section.style.display !== 'none') {
+        if ((gsLoginActive() || groupSharePagesData.some(groupShareScanPending)) && section && section.style.display !== 'none') {
             groupSharePollTimer = setTimeout(loadGroupSharePagesUI, 10000);
         }
     } catch (err) {

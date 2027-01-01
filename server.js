@@ -4110,6 +4110,7 @@ app.get('/api/group-share/settings', async (req, res) => {
             groupsPerPost: share.groupsPerPost || 8,
             showBrowser: share.showBrowser === true,
             botSeenAt: share.botSeenAt || null,
+            botLogin: share.botLogin || null,
             accountTelegramSet: Boolean(userRow?.auto_reply_config?.telegram?.botToken && userRow?.auto_reply_config?.telegram?.chatId)
         });
     } catch (err) {
@@ -4204,6 +4205,30 @@ app.post('/api/group-share/settings', async (req, res) => {
         res.json({ success: true, enabledPageIds: cleanIds, groupsPerPost: count });
     } catch (err) {
         res.status(500).json({ success: false, message: 'تعذر حفظ إعدادات صفحات النشر.' });
+    }
+});
+
+// زر "تسجيل دخول البوت": البوت اللي على الجهاز بيقرا الطلب ويفتح نافذة فيسبوك هناك. الباسورد مابيعديش على الموقع
+app.post('/api/group-share/bot-login', async (req, res) => {
+    try {
+        const user = await sessionUser(req);
+        if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
+        const { data: row } = await supabaseAdmin.from('user_profiles').select('auto_reply_config').eq('id', user.id).maybeSingle();
+        const cfg = row?.auto_reply_config || {};
+        const share = cfg.group_share || {};
+        if (!(share.enabledPageIds || []).length) {
+            return res.status(400).json({ success: false, message: 'علّم على صفحة واحفظ الأول، وبعدها سجّل دخول البوت.' });
+        }
+        if (!share.botSeenAt || Date.now() - new Date(share.botSeenAt).getTime() > 12 * 60 * 1000) {
+            return res.status(400).json({ success: false, message: 'البوت مش شغال على الجهاز دلوقتي. شغّله الأول، وبعدها دوس الزر تاني.' });
+        }
+        cfg.group_share = { ...share, botLogin: { status: 'requested', requestedAt: new Date().toISOString() } };
+        const { error } = await supabaseAdmin.from('user_profiles').update({ auto_reply_config: cfg }).eq('id', user.id);
+        if (error) throw new Error(error.message);
+        res.json({ success: true });
+    } catch (err) {
+        console.error('bot-login:', err.message);
+        res.status(500).json({ success: false, message: 'تعذر إرسال الطلب للبوت، حاول تاني.' });
     }
 });
 
