@@ -11,7 +11,7 @@ const { detectGender } = require('./gender_detector');
 const { createChatbot } = require('./chatbot');
 const localSocial = require('./local_social_auth');
 const { createDrive, DriveError, idFromUrl } = require('./drive_storage');
-const { createYouTube, YouTubeError, wantsYouTube, validateYouTubePost, signYouTubePost } = require('./youtube_channel');
+const { createYouTube, YouTubeError, wantsYouTube, cleanOptions, validateYouTubePost, signYouTubePost } = require('./youtube_channel');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -67,8 +67,8 @@ app.all('/api/youtube/:action', async (req, res) => {
             return res.json({ success: true, url });
         }
         if (route === 'POST disconnect') {
-            await youtube.unlink(user.id);
-            return res.json({ success: true, linked: false });
+            await youtube.unlink(user.id, String(req.query.channelId || ''));
+            return res.json({ success: true });
         }
         res.status(404).json({ success: false, message: 'طلب غير صحيح.' });
     } catch (e) {
@@ -125,7 +125,9 @@ app.post('/api/drive/disconnect', async (req, res) => {
     const user = await sessionUser(req);
     if (!user) return res.status(401).json({ success: false, message: LOGIN_AGAIN });
     try {
-        await drive.unlink(user.id);
+        // إلغاء الصلاحية عند Google يفصل قنوات يوتيوب لنفس الحساب، فلا نلغيها لمن ربط قناة
+        const hasChannels = (await youtube.status(user.id)).channels.length > 0;
+        await drive.unlink(user.id, { revoke: !hasChannels });
         res.json({ success: true, linked: false });
     } catch (e) {
         res.status(500).json({ success: false, message: driveMessage(e) });
@@ -4670,14 +4672,14 @@ app.post('/api/publish', upload.any(), async (req, res) => {
         try {
             if (customCaptions) parsedCustomCaptions = JSON.parse(customCaptions);
         } catch {}
-        const youtubeOptions = hasYouTube ? { title: String(req.body.youtubeTitle || '').trim(), privacy: String(req.body.youtubePrivacy || 'public') } : undefined;
+        const youtubeOptions = hasYouTube ? cleanOptions(req.body.youtube) : undefined;
         if (hasYouTube) {
             const attached = (req.files || []).find(f => f.fieldname === 'media');
             const youtubeError = validateYouTubePost({
                 platforms: parsedPlatforms, content, customCaptions: parsedCustomCaptions, youtube: youtubeOptions,
                 mediaUrl: (attached || req.body.mediaUrl || req.body.mediaDriveId) ? 'pending' : null,
                 mediaType: attached ? attached.mimetype : (req.body.mediaDriveId ? 'video/mp4' : req.body.mediaType)
-            });
+            }) || await youtube.channelError((await sessionUser(req))?.id, youtubeOptions.channelId);
             if (youtubeError) return res.status(400).json({ success: false, message: youtubeError });
         }
 
@@ -5011,16 +5013,17 @@ app.put('/api/scheduled/:id', async (req, res) => {
             if (localError) return res.status(400).json({ success: false, message: localError });
         }
         const touchesYouTube = wantsYouTube(post.platforms) || wantsYouTube(nextPlatforms);
-        const nextYouTube = req.body.youtubeTitle !== undefined ? { ...post.youtube, title: String(req.body.youtubeTitle).trim() } : post.youtube;
+        const nextYouTube = req.body.youtube !== undefined ? cleanOptions(req.body.youtube) : post.youtube;
         if (touchesYouTube) {
             if (!(await isOwnerRequest(req))) return res.status(403).json({ success: false, message: YOUTUBE_FORBIDDEN });
-            const youtubeError = post.status === 'PENDING' && validateYouTubePost({
+            const finalPlatforms = Array.isArray(nextPlatforms) ? nextPlatforms : post.platforms;
+            const youtubeError = post.status === 'PENDING' && wantsYouTube(finalPlatforms) && (validateYouTubePost({
                 ...post,
-                platforms: Array.isArray(nextPlatforms) ? nextPlatforms : post.platforms,
+                platforms: finalPlatforms,
                 content: content !== undefined ? content : post.content,
                 customCaptions: customCaptions !== undefined ? customCaptions : post.customCaptions,
                 youtube: nextYouTube
-            });
+            }) || await youtube.channelError(post.userId, nextYouTube?.channelId));
             if (youtubeError) return res.status(400).json({ success: false, message: youtubeError });
         }
 

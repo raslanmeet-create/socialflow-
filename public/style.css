@@ -8584,3 +8584,11 @@ textarea:focus {
 .local-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; }
 .local-account-row .local-account-status { flex: 1 1 160px; font-size: 13px; color: var(--text-secondary); }
 .local-account-row input { flex: 1 1 100%; }
+.local-account-row select { flex: 1 1 100%; }
+.yt-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; padding: 12px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; }
+.edit-platform-card.inactive .yt-fields { display: none; }
+.edit-platform-card.active:has(.yt-fields) { grid-column: 1 / -1; }
+.edit-platform-card .yt-fields { margin-top: 10px; }
+.yt-fields label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; min-width: 0; }
+.yt-fields label.wide, .yt-fields .format-hint { grid-column: 1 / -1; }
+.yt-fields .form-select { width: 100%; box-sizing: border-box; font-family: inherit; }

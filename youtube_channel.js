@@ -8,20 +8,38 @@ const SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.g
 const PRIVACY = ['public', 'unlisted', 'private'];
 const TITLE_LIMIT = 100;
 const DESCRIPTION_BYTES = 5000;
+const TAGS_LIMIT = 500;
+const HASHTAGS_LIMIT = 15;
+const DEFAULT_CATEGORY = '22';
+const CATEGORIES = ['1', '2', '10', '15', '17', '19', '20', '22', '23', '24', '25', '26', '27', '28', '29'];
 const USER_RE = /^[0-9a-f-]{36}$/i;
 
 class YouTubeError extends Error {}
 
 const wantsYouTube = platforms => Array.isArray(platforms) && platforms.includes('youtube');
 
+// بيانات الفيديو القادمة من الموقع: الحقول المعروفة فقط وكنصوص
+function cleanOptions(raw) {
+    let o = raw;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { o = null; } }
+    const text = (v, max) => String(v ?? '').trim().slice(0, max);
+    o = o && typeof o === 'object' ? o : {};
+    return { channelId: text(o.channelId, 60), title: text(o.title, 300), description: text(o.description, 6000), hashtags: text(o.hashtags, 1000), tags: text(o.tags, 1500), category: text(o.category, 4), privacy: text(o.privacy, 10) };
+}
+
 // العنوان المكتوب، وإلا أول سطر من النص. يوتيوب يرفض < و >
+// الهاشتاجات تُضاف آخر الوصف، والكلمات المفتاحية حقل منفصل لا يظهر للمشاهد
 function videoDetails(post) {
     const clean = t => String(t || '').replace(/[<>]/g, '').trim();
-    const description = clean(captionFor(post, 'youtube'));
-    const firstLine = description.split('\n').map(l => l.trim()).find(Boolean) || '';
+    const text = clean(post.youtube?.description) || clean(captionFor(post, 'youtube'));
+    const hashtags = [...new Set(clean(post.youtube?.hashtags).split(/[\s,،#]+/).filter(Boolean).map(h => '#' + h))];
+    const description = [text, hashtags.join(' ')].filter(Boolean).join('\n\n');
+    const tags = [...new Set(clean(post.youtube?.tags).split(/[,،\n]+/).map(t => t.replace(/^#/, '').trim()).filter(Boolean))];
+    const firstLine = text.split('\n').map(l => l.trim()).find(Boolean) || '';
     return {
         title: clean(post.youtube?.title) || Array.from(firstLine).slice(0, TITLE_LIMIT).join(''),
-        description,
+        description, hashtags, tags,
+        category: CATEGORIES.includes(post.youtube?.category) ? post.youtube.category : DEFAULT_CATEGORY,
         privacy: PRIVACY.includes(post.youtube?.privacy) ? post.youtube.privacy : 'public'
     };
 }
@@ -30,18 +48,22 @@ function videoDetails(post) {
 function validateYouTubePost(post) {
     if (!wantsYouTube(post.platforms)) return null;
     if (!post.mediaUrl || !String(post.mediaType || '').startsWith('video/')) return 'يوتيوب يقبل الفيديو فقط. أرفق فيديو أو ألغِ اختيار يوتيوب.';
-    const { title, description } = videoDetails(post);
+    const { title, description, hashtags, tags } = videoDetails(post);
     if (!title) return 'فيديو يوتيوب يحتاج عنوانًا. اكتب العنوان أو نص المنشور.';
     if (title.length > TITLE_LIMIT) return `عنوان يوتيوب طوله ${title.length} والحد ${TITLE_LIMIT}.`;
-    if (Buffer.byteLength(description) > DESCRIPTION_BYTES) return 'وصف يوتيوب أطول من المسموح (حوالي 2500 حرف عربي). فعّل «تخصيص نص لكل منصة» واكتب وصفًا أقصر.';
+    if (Buffer.byteLength(description) > DESCRIPTION_BYTES) return 'وصف يوتيوب أطول من المسموح (حوالي 2500 حرف عربي). اكتب وصفًا أقصر في مربع يوتيوب.';
+    if (hashtags.length > HASHTAGS_LIMIT) return `هاشتاجات يوتيوب عددها ${hashtags.length} والحد ${HASHTAGS_LIMIT}.`;
+    // يوتيوب يحسب الفواصل، وعلامتي تنصيص لكل كلمة مفتاحية فيها مسافة
+    const tagsLength = tags.reduce((n, t) => n + t.length + (/\s/.test(t) ? 2 : 0), Math.max(0, tags.length - 1));
+    if (tagsLength > TAGS_LIMIT) return `الكلمات المفتاحية طولها ${tagsLength} حرف والحد ${TAGS_LIMIT}.`;
     return null;
 }
 
 // السيرفر يوقّع المنشور بعد التأكد من جلسة صاحب المنصة، ولا يرفع أي فيديو توقيعه غير مطابق
 function signYouTubePost(post, secret) {
-    const { title, description, privacy } = videoDetails(post);
+    const { title, description, privacy, tags, category } = videoDetails(post);
     return crypto.createHmac('sha256', 'socialflow-youtube:' + secret)
-        .update(JSON.stringify([post.userId || null, title, description, privacy, post.mediaUrl || null])).digest('hex');
+        .update(JSON.stringify([post.userId || null, title, description, privacy, post.mediaUrl || null, tags, category, post.youtube?.channelId || ''])).digest('hex');
 }
 function verifyYouTubePost(post, secret) {
     if (!secret || typeof post.youtubeSignature !== 'string') return false;
@@ -71,7 +93,15 @@ function createYouTube({ supabase, secret, redirectUri, getApp }) {
     }
     async function read(userId) {
         const { data, error } = await files().download(userFile(userId));
-        return error || !data ? null : open(await data.text());
+        if (error || !data) return [];
+        const saved = open(await data.text());
+        return saved.channels || [{ ...saved.channel, refresh_token: saved.refresh_token }]; // الشكل القديم: قناة واحدة
+    }
+    async function write(userId, channels) {
+        const { error } = channels.length
+            ? await files().upload(userFile(userId), Buffer.from(seal({ channels })), { upsert: true, contentType: 'application/json', cacheControl: '0' })
+            : await files().remove([userFile(userId)]);
+        if (error) throw new Error(error.message);
     }
 
     const mac = text => crypto.createHmac('sha256', key).update(text).digest('hex');
@@ -122,7 +152,7 @@ function createYouTube({ supabase, secret, redirectUri, getApp }) {
         if (!res.ok) throw await failure(res);
         const c = (await res.json()).items?.[0];
         if (!c) throw new YouTubeError('حساب Google هذا ليس له قناة يوتيوب.');
-        return { id: c.id, title: c.snippet.title };
+        return { id: c.id, title: c.snippet.title.trim(), handle: c.snippet.customUrl || '' };
     }
 
     async function link(userId, code) {
@@ -130,27 +160,33 @@ function createYouTube({ supabase, secret, redirectUri, getApp }) {
         const granted = String(t.scope || '').split(' ');
         if (!t.refresh_token || !SCOPES.every(s => granted.includes(s))) throw new YouTubeError('لم تُمنح كل صلاحيات يوتيوب، أعد الربط ووافق عليها كلها.');
         const c = await channel(t.access_token);
-        const { error } = await files().upload(userFile(userId), Buffer.from(seal({ refresh_token: t.refresh_token, channel: c, linkedAt: new Date().toISOString() })), { upsert: true, contentType: 'application/json', cacheControl: '0' });
-        if (error) throw new Error(error.message);
+        await write(userId, [...(await read(userId)).filter(x => x.id !== c.id), { ...c, refresh_token: t.refresh_token, linkedAt: new Date().toISOString() }]);
         return c;
     }
 
     async function status(userId) {
-        try {
-            const saved = await read(userId);
-            if (!saved) return { linked: false };
-            await token({ refresh_token: saved.refresh_token, grant_type: 'refresh_token' });
-            return { linked: true, channel: saved.channel.title, channelId: saved.channel.id };
-        } catch (e) {
-            return { linked: false, error: e instanceof YouTubeError ? e.message : 'تعذر فحص الربط الآن.' };
-        }
+        const channels = await read(userId);
+        return { channels: await Promise.all(channels.map(async ({ id, title, handle, refresh_token }) => {
+            try {
+                await token({ refresh_token, grant_type: 'refresh_token' });
+                return { id, title, handle };
+            } catch (e) {
+                return { id, title, handle, error: e instanceof YouTubeError ? e.message : 'تعذر فحص الربط الآن.' };
+            }
+        })) };
     }
 
-    async function unlink(userId) {
-        const saved = await read(userId);
-        if (saved) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: saved.refresh_token }) }).catch(() => {});
-        const { error } = await files().remove([userFile(userId)]);
-        if (error) throw new Error(error.message);
+    // بدون إلغاء الصلاحية عند Google: الإلغاء هناك يفصل باقي القنوات وGoogle Drive لنفس الحساب
+    async function unlink(userId, channelId) {
+        await write(userId, (await read(userId)).filter(c => c.id !== channelId));
+    }
+
+    // القناة المختارة، ولو لم تُحدد والمربوط قناة واحدة فهي المقصودة. ترجع null لو غير واضحة
+    const pick = (channels, channelId) => channelId ? channels.find(c => c.id === channelId) || null : (channels.length === 1 ? channels[0] : null);
+    async function channelError(userId, channelId) {
+        const channels = await read(userId);
+        if (!channels.length) return 'اربط قناة يوتيوب أولاً.';
+        return pick(channels, channelId) ? null : 'اختر قناة يوتيوب من القنوات المربوطة.';
     }
 
     // الفيديو يمر من مكان تخزينه إلى يوتيوب مباشرة بدون تحميله في الذاكرة
@@ -158,10 +194,10 @@ function createYouTube({ supabase, secret, redirectUri, getApp }) {
         if (!verifyYouTubePost(post, secret)) throw new YouTubeError('المنشور غير معتمد من صاحب المنصة. عدّله واحفظه من الموقع.');
         const invalid = validateYouTubePost(post);
         if (invalid) throw new YouTubeError(invalid);
-        const saved = await read(post.userId);
-        if (!saved) throw new YouTubeError('اربط قناة يوتيوب أولاً.');
+        const saved = pick(await read(post.userId), post.youtube?.channelId);
+        if (!saved) throw new YouTubeError('قناة يوتيوب المختارة لم تعد مربوطة. اربطها أو اختر قناة أخرى.');
         const { access_token } = await token({ refresh_token: saved.refresh_token, grant_type: 'refresh_token' });
-        const { title, description, privacy } = videoDetails(post);
+        const { title, description, privacy, tags, category } = videoDetails(post);
         const signal = AbortSignal.timeout(Math.max(1000, deadline - Date.now()));
 
         const source = await fetch(post.mediaUrl, { signal });
@@ -172,7 +208,7 @@ function createYouTube({ supabase, secret, redirectUri, getApp }) {
         const start = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
             method: 'POST', signal,
             headers: { Authorization: 'Bearer ' + access_token, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': post.mediaType, 'X-Upload-Content-Length': String(size) },
-            body: JSON.stringify({ snippet: { title, description, categoryId: '22' }, status: { privacyStatus: privacy, selfDeclaredMadeForKids: false } })
+            body: JSON.stringify({ snippet: { title, description, tags, categoryId: category }, status: { privacyStatus: privacy, selfDeclaredMadeForKids: false } })
         });
         const session = start.headers.get('location');
         if (!start.ok || !session) throw await failure(start);
@@ -188,10 +224,10 @@ function createYouTube({ supabase, secret, redirectUri, getApp }) {
         if (!done.ok) throw await failure(done);
         const video = await done.json();
         if (!video.id) throw new YouTubeError('لم يؤكد يوتيوب استلام الفيديو. راجع القناة.');
-        return { success: true, id: video.id, url: 'https://www.youtube.com/watch?v=' + video.id, privacy: video.status?.privacyStatus || privacy };
+        return { success: true, channel: saved.title, id: video.id, url: 'https://www.youtube.com/watch?v=' + video.id, privacy: video.status?.privacyStatus || privacy };
     }
 
-    return { authUrl, isState, userFromState, link, unlink, status, publish };
+    return { authUrl, isState, userFromState, link, unlink, status, channelError, publish };
 }
 
-module.exports = { createYouTube, YouTubeError, wantsYouTube, videoDetails, validateYouTubePost, signYouTubePost, verifyYouTubePost };
+module.exports = { createYouTube, YouTubeError, wantsYouTube, cleanOptions, videoDetails, validateYouTubePost, signYouTubePost, verifyYouTubePost };

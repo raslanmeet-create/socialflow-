@@ -156,9 +156,9 @@ function createDrive({ supabase, secret, redirectUri }) {
         }
     }
 
-    async function unlink(userId) {
+    async function unlink(userId, { revoke = true } = {}) {
         const saved = await read(userFile(userId));
-        for (const l of saved ? [saved, ...(saved.old || [])] : []) {
+        for (const l of saved && revoke ? [saved, ...(saved.old || [])] : []) {
             await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: l.refresh_token }) }).catch(() => {});
         }
         const { error } = await files().remove([userFile(userId)]);

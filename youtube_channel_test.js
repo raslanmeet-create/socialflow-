@@ -13,7 +13,7 @@ const res = (d, h = {}, status = 200) => ({ ok: status < 300, status, headers: n
 global.fetch = async (url, init = {}) => {
     url = String(url); g.calls.push(url);
     if (url.includes('/token')) return res(g.revoked ? { error: 'invalid_grant' } : { access_token: 'at', refresh_token: 'rt-secret', scope: g.scope });
-    if (url.includes('/channels')) return res({ items: [{ id: 'UC1', snippet: { title: 'Raslans' } }] });
+    if (url.includes('/channels')) return res({ items: [{ id: 'UC1', snippet: { title: 'Raslans' + (g.channel || '') }, ...(g.channel && { id: g.channel }) }] });
     if (url.includes('/upload/youtube')) { g.sent = JSON.parse(init.body); return g.reject || res({}, { location: 'https://session' }); }
     if (url === 'https://session') {
         if (init.headers['Content-Range']) return g.cut === 'done' ? res({ id: 'v2' }) : res({}, {}, 308);
@@ -37,7 +37,7 @@ global.fetch = async (url, init = {}) => {
     await assert.rejects(y.link(U, 'c'), /صلاحيات/); g.scope = full;
     await y.link(U, 'c');
     assert.ok(![...store.values()].join().includes('rt-secret'));
-    assert.equal((await y.status(U)).channel, 'Raslans');
+    assert.deepEqual((await y.status(U)).channels.map(c => c.title), ['Raslans']);
 
     const post = { userId: U, platforms: ['youtube'], content: 'أول <سطر>\nباقي الوصف', mediaUrl: 'https://m/v.mp4', mediaType: 'video/mp4' };
     const soon = () => Date.now() + 5000;
@@ -51,7 +51,7 @@ global.fetch = async (url, init = {}) => {
     g.cut = 'done'; assert.equal((await y.publish(post, soon())).id, 'v2');
     g.cut = 'half'; await assert.rejects(y.publish(post, soon()), /لم يكتمل/); g.cut = null;
     g.reject = res({ error: { errors: [{ reason: 'quotaExceeded' }] } }, {}, 403); await assert.rejects(y.publish(post, soon()), /اليومي/); g.reject = null;
-    g.revoked = true; assert.match((await y.status(U)).error, /من جديد/); g.revoked = false;
+    g.revoked = true; assert.match((await y.status(U)).channels[0].error, /من جديد/); g.revoked = false;
 
     const v = p => yt.validateYouTubePost({ ...post, ...p });
     assert.equal(v({}), null);
@@ -60,6 +60,25 @@ global.fetch = async (url, init = {}) => {
     assert.match(v({ content: '' }), /عنوان/);
     assert.match(v({ youtube: { title: 'x'.repeat(101) } }), /101/);
     assert.match(v({ content: 'س'.repeat(2600) }), /أطول/);
-    await y.unlink(U); assert.deepEqual(await y.status(U), { linked: false });
+
+    // كذا قناة
+    assert.equal(await y.channelError(U, ''), null);
+    await y.link(U, 'c'); assert.equal((await y.status(U)).channels.length, 1);
+    g.channel = 'UC2'; await y.link(U, 'c'); g.channel = null;
+    assert.match(await y.channelError(U, ''), /اختر قناة/); assert.equal(await y.channelError(U, 'UC2'), null); assert.match(await y.channelError(U, 'UC9'), /اختر قناة/);
+    const signed = o => { const p = { ...post, youtube: yt.cleanOptions(JSON.stringify(o)) }; p.youtubeSignature = yt.signYouTubePost(p, 's'); return p; };
+    const full2 = signed({ channelId: 'UC2', title: 'عنوان', description: 'وصف', hashtags: '#تسويق رسلان، #تسويق', tags: 'تسويق, إدارة مطاعم، seo', category: '27', privacy: 'unlisted' });
+    assert.equal((await y.publish(full2, soon())).channel, 'RaslansUC2');
+    assert.deepEqual(g.sent, { snippet: { title: 'عنوان', description: 'وصف\n\n#تسويق #رسلان', tags: ['تسويق', 'إدارة مطاعم', 'seo'], categoryId: '27' }, status: { privacyStatus: 'unlisted', selfDeclaredMadeForKids: false } });
+    await assert.rejects(y.publish({ ...full2, youtube: { ...full2.youtube, channelId: 'UC1' } }, soon()), /غير معتمد/);
+    await assert.rejects(y.publish({ ...full2, youtube: { ...full2.youtube, tags: 'x' } }, soon()), /غير معتمد/);
+    await assert.rejects(y.publish(signed({}), soon()), /لم تعد مربوطة/);
+    assert.match(v({ youtube: { tags: 'x'.repeat(501) } }), /501/);
+    assert.match(v({ youtube: { hashtags: Array.from({ length: 16 }, (_, i) => '#h' + i).join(' ') } }), /16/);
+    assert.equal(yt.videoDetails({ ...post, youtube: { category: '999' } }).category, '22');
+    assert.deepEqual(yt.cleanOptions('not json').title, '');
+    await y.unlink(U, 'UC1'); assert.deepEqual((await y.status(U)).channels.map(c => c.id), ['UC2']);
+    await y.unlink(U, 'UC2'); assert.deepEqual(await y.status(U), { channels: [] });
+    assert.ok(!g.calls.some(c => c.includes('revoke')));
     console.log('youtube tests ok');
 })().catch(e => { console.error(e); process.exit(1); });
